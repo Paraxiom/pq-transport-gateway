@@ -1,0 +1,88 @@
+// VARIANT of pqwg-handoff.vp, written by make-wg-variants.py: do not edit by hand.
+// CONTROL, expected to fall: neither gateway holds the other's key beforehand (no --pin at A, no --client at B). The whole result rests on those two settings.
+// Base model: The hand-off: site A's gateway sends WireGuard's new preshared key to site B's gateway
+
+attacker[active]
+
+principal B[
+    knows public label_c2s, label_s2c, n0, n1, lbl_tag
+    knows private server_sk
+    server_pk = PUBKEY(server_sk)
+    generates server_random
+]
+
+principal A[
+    knows public label_c2s, label_s2c, n0, n1, lbl_tag
+    knows private client_sk
+    client_pk = PUBKEY(client_sk)
+    generates client_random
+    generates kem_sk
+    kem_ek = PUBKEY(kem_sk)
+    hello_sig = SIGN(client_sk, HASH(client_random, kem_ek))
+]
+
+B -> A: server_pk
+A -> B: client_pk
+A -> B: client_random, kem_ek, hello_sig
+
+principal B[
+    _ = SIGNVERIF(client_pk, HASH(client_random, kem_ek), hello_sig)?
+    generates kem_r
+    kem_ss, kem_ct = KEM_ENCAP(kem_ek, kem_r)
+    transcript_b = HASH(HASH(client_random, server_random, kem_ek), kem_ct, client_pk, server_pk)
+    transcript_sig = SIGN(server_sk, transcript_b)
+    key_c2s_b = HASH(label_c2s, kem_ss, transcript_b)
+    key_s2c_b = HASH(label_s2c, kem_ss, transcript_b)
+]
+
+B -> A: server_random, kem_ct, transcript_sig
+
+principal A[
+    transcript_a = HASH(HASH(client_random, server_random, kem_ek), kem_ct, client_pk, server_pk)
+    _ = SIGNVERIF(server_pk, transcript_a, transcript_sig)?
+    kem_ss_a = KEM_DECAP(kem_sk, kem_ct)
+    key_c2s_a = HASH(label_c2s, kem_ss_a, transcript_a)
+    key_s2c_a = HASH(label_s2c, kem_ss_a, transcript_a)
+    generates psk
+    c_psk = AEAD_ENC(key_c2s_a, n0, psk, nil)
+]
+
+A -> B: c_psk
+
+principal B[
+    psk_b = AEAD_DEC(key_c2s_b, n0, c_psk, nil)?
+    tag_b = HASH(lbl_tag, psk_b)
+    c_ack = AEAD_ENC(key_s2c_b, n0, tag_b, nil)
+]
+
+B -> A: c_ack
+
+principal A[
+    tag_a = AEAD_DEC(key_s2c_a, n0, c_ack, nil)?
+    _ = ASSERT(tag_a, HASH(lbl_tag, psk))?
+    generates go
+    c_commit = AEAD_ENC(key_c2s_a, n1, go, nil)
+]
+
+A -> B: c_commit
+
+principal B[
+    go_b = AEAD_DEC(key_c2s_b, n1, c_commit, nil)?
+    generates done
+    c_applied = AEAD_ENC(key_s2c_b, n1, done, nil)
+]
+
+B -> A: c_applied
+
+principal A[
+    done_a = AEAD_DEC(key_s2c_a, n1, c_applied, nil)?
+]
+
+queries[
+    confidentiality? psk
+    confidentiality? psk_b
+    authentication? A -> B: c_psk
+    authentication? B -> A: c_ack
+    authentication? A -> B: c_commit
+    authentication? B -> A: c_applied
+]

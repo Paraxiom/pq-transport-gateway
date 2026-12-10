@@ -10,3 +10,4 @@ import PQTGProofs.Session
 import PQTGProofs.KeyMixing
 import PQTGProofs.ETSI014
 import PQTGProofs.Auth
+import PQTGProofs.WireGuardKey

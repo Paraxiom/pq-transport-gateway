@@ -90,3 +90,9 @@ harness = false
 [[bin]]
 name = "pq-qkd-proxy"
 path = "src/main.rs"
+
+# The helper that gives WireGuard its preshared key through the relay
+# (`src/wgkey.rs`, `docs/WIREGUARD-KEY.md`).
+[[bin]]
+name = "pqtg-wgkey"
+path = "src/bin/pqtg-wgkey.rs"

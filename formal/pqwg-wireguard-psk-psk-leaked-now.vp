@@ -1,0 +1,83 @@
+// VARIANT of pqwg-wireguard-psk.vp, written by make-wg-variants.py: do not edit by hand.
+// The preshared key is held privately and leaks at once, Curve25519 holds: WireGuard alone, today, asked without "knows public" (see the note in make-wg-variants.py).
+// Base model: WireGuard's handshake with its optional preshared key (Verifpal 1.4.10, active attacker)
+
+attacker[active]
+
+principal A[
+    knows public c0, n0
+    knows private psk
+    leaks psk
+    knows private s_a
+    pk_a = PUBKEY(s_a)
+]
+
+principal B[
+    knows public c0, n0
+    knows private psk
+    knows private s_b
+    pk_b = PUBKEY(s_b)
+]
+
+A -> B: [pk_a]
+B -> A: [pk_b]
+
+principal A[
+    generates e_a, ts, m
+    epk_a = PUBKEY(e_a)
+    c1_a = HASH(c0, epk_a)
+    es_a = DH_KEX(pk_b, e_a)
+    c2_a = HASH(c1_a, es_a)
+    ss_a = DH_KEX(pk_b, s_a)
+    c3_a, k2_a = HKDF(c2_a, ss_a, nil)
+    ts_enc = AEAD_ENC(k2_a, n0, ts, nil)
+]
+
+A -> B: epk_a, ts_enc
+
+principal B[
+    c1_b = HASH(c0, epk_a)
+    es_b = DH_KEX(epk_a, s_b)
+    c2_b = HASH(c1_b, es_b)
+    ss_b = DH_KEX(pk_a, s_b)
+    c3_b, k2_b = HKDF(c2_b, ss_b, nil)
+    ts_b = AEAD_DEC(k2_b, n0, ts_enc, nil)?
+    generates e_b, nothing
+    epk_b = PUBKEY(e_b)
+    c4_b = HASH(c3_b, epk_b)
+    ee_b = DH_KEX(epk_a, e_b)
+    c5_b = HASH(c4_b, ee_b)
+    se_b = DH_KEX(pk_a, e_b)
+    c6_b = HASH(c5_b, se_b)
+    c7_b, tau_b, k3_b = HKDF(c6_b, psk, nil)
+    conf = AEAD_ENC(k3_b, n0, nothing, tau_b)
+    t_i2r_b, t_r2i_b = HKDF(c7_b, nil, nil)
+]
+
+B -> A: epk_b, conf
+
+principal A[
+    c4_a = HASH(c3_a, epk_b)
+    ee_a = DH_KEX(epk_b, e_a)
+    c5_a = HASH(c4_a, ee_a)
+    se_a = DH_KEX(epk_b, s_a)
+    c6_a = HASH(c5_a, se_a)
+    c7_a, tau_a, k3_a = HKDF(c6_a, psk, nil)
+    _ = AEAD_DEC(k3_a, n0, conf, tau_a)?
+    t_i2r_a, t_r2i_a = HKDF(c7_a, nil, nil)
+    d = AEAD_ENC(t_i2r_a, n0, m, nil)
+]
+
+A -> B: d
+
+principal B[
+    m_b = AEAD_DEC(t_i2r_b, n0, d, nil)?
+]
+
+queries[
+    confidentiality? m
+    confidentiality? t_i2r_a
+    confidentiality? t_i2r_b
+    authentication? A -> B: d
+    authentication? B -> A: conf
+]

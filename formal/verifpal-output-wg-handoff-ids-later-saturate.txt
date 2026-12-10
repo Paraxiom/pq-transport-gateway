@@ -1,0 +1,20 @@
+ Verifpal * Verification initiated for 'pqwg-handoff-ids-later.vp' at 08:18:40 AM.
+     Info . Analyzing 3 parallel sessions per principal; per-session values and principals are suffixed #2 through #3.
+     Info . Attacker is configured as active.
+     Info . Running at phase 0.
+     Info . Running at phase 1.
+
+--------------------------------------------------
+ Verifpal * Verification completed for 'pqwg-handoff-ids-later.vp' at 08:18:49 AM in 8.54s.
+
+     PASS + confidentiality? psk  [search exhausted at 3 sessions]
+     PASS + confidentiality? psk_b  [search exhausted at 3 sessions]
+     PASS + authentication? A -> B: c_psk  [search exhausted at 3 sessions]
+     PASS + authentication? B -> A: c_ack  [search exhausted at 3 sessions]
+     PASS + authentication? A -> B: c_commit  [search exhausted at 3 sessions]
+     PASS + authentication? B -> A: c_applied  [search exhausted at 3 sessions]
+
+--------------------------------------------------
+     PASS + All 6 queries pass.
+ Verifpal * Thank you for using Verifpal.
+c0c0a0a0a0a0

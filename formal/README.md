@@ -112,3 +112,24 @@ The relay (`src/relay.rs`) is a different protocol from the gateway handshake: s
 | `RATCHET-RESULTS-2026-09-12.md` | results, findings T1–T5, then relay-3: post-compromise security across a KEM boundary, wording |
 
 Run: `verifpal verify formal/pqtg-relay-handshake.vp` (add `--sessions 1` or `--saturate`; `--result-code --quiet` for the compact verdict). Expected for `relay-1`: `c1c1c0c0a0a1` at one session (server keys fall to an attacker acting as the client, R1; the honest client's keys and server authentication hold), `c1c1c1c1a0a1` at two (the extra failures are the same tool artefact as gateway F3). Shipped relay (`relay-2`, client-authenticated): `c0c0c0c0a0a0` at one session, only hello replay failing at two; the replay guard in `src/replay.rs` closes that operationally and is outside the symbolic model. Ratchet (hash-only): `c0c0c0a0a0a0` base; `c0c0c1a0a0a0` with the current key leaked; `c1c1c1a0a0a0` with an early key leaked. Ratchet with the relay-3 KEM step: `c0c0c0a0a0a0a0` base; early key leaked `c1c1c0a0a0a0a0` (the post-KEM epoch holds); current key leaked `c0c0c1a0a0a0a0`.
+
+## WireGuard's preshared key, given through the relay (added 2026-12-10)
+
+A helper beside the gateway, `pqtg-wgkey` (`src/wgkey.rs`, `docs/WIREGUARD-KEY.md`), draws
+WireGuard's preshared key at one site and sends it to the other through a relayed connection,
+a new one for each key; each end gives it to its own WireGuard. Three base models and sixteen
+variants written from them by `make-wg-variants.py`; `sh formal/run-wg.sh` runs them, a few
+seconds each. The relay's handshake in them is the shipped one, as
+`pqtg-relay-handshake-clientauth.vp` writes it. All the tables, the readings and the scope are
+in `WIREGUARD-KEY-RESULTS-2026-12-09.md`.
+
+| Model | What the attacker gets | 2 sessions | Saturated |
+|---|---|---|---|
+| `pqwg-joined.vp` | nothing | `c0c0c0c0a0a0` | unchanged, search exhausted at 3 sessions |
+| `pqwg-joined-harvest.vp` | after the run: every Curve25519 private key of both ends and both gateways' long term signature keys | `c0c0c0c0a0a0` | unchanged, exhausted at 3 |
+| `pqwg-joined-kem-broken.vp` | during the run: the relay's ML-KEM secret | `c0c1c0c0a0a0`: the preshared key falls, the data holds | unchanged, exhausted at 3 |
+| `pqwg-joined-kem-broken-dh-later.vp` | both | `c1c1c1c1a0a0` | control |
+| `pqwg-wireguard-psk-nopsk-dh-later.vp` | no preshared key, and after the run every Curve25519 private key | `c1c1c1a0a0`: WireGuard alone against the attacker who records | control |
+
+The order of a round (which end may hold a newer key than the other, and what puts them back
+in step) is a Lean file: `lean/PQTGProofs/WireGuardKey.lean`.

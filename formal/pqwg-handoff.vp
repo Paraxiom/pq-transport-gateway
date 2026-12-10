@@ -1,0 +1,121 @@
+// The hand-off: site A's gateway sends WireGuard's new preshared key to site B's gateway
+// through the relay (Verifpal 1.4.10, active attacker)
+// ---------------------------------------------------------------------------
+// Second model of the "pqwg" family (PQTG gives WireGuard its preshared key, 9 December 2026).
+// It asks whether the key that the helper sends through the relay stays secret, and
+// whether each of the four messages of a round can only come from the other gateway.
+//
+// The relay's handshake is the one this version ships (relay-4), written as in
+// pqtg-relay-handshake-clientauth.vp: the client signs its hello, the server holds the
+// client's key (--client) and the client the server's (--pin), the server signs the
+// transcript, ML-KEM gives the shared secret. A is the relay's client and B its server.
+// Every round of the helper opens a NEW relay connection: one run of this model is one
+// round. The helper is the program pqtg-wgkey (src/wgkey.rs, docs/WIREGUARD-KEY.md).
+//
+//   key_c2s, key_s2c = HASH(label, kem_ss, transcript)   the two directional keys
+//   c_psk     = AEAD(key_c2s, n0, psk)                   {"r", "psk"}     helper, A to B
+//   c_ack     = AEAD(key_s2c, n0, HASH(lbl_tag, psk))    {"r", "ack"}     B to A: the tag
+//   c_commit  = AEAD(key_c2s, n1, go)                    {"r", "commit"}  A to B
+//   B gives the key to its WireGuard, then
+//   c_applied = AEAD(key_s2c, n1, done)                  {"r", "applied"} B to A
+//   A gives the key to its WireGuard.
+//
+// Abstractions: ML-KEM-768 -> KEM_ENCAP / KEM_DECAP; Falcon-512 -> SIGN / SIGNVERIF; SHA3-256
+// and the keyed key schedule -> HASH; AES-256-GCM records -> AEAD_ENC, the nonce being the
+// record's place in its direction (n0, then n1). The round number "r" and the fixed words
+// "commit" and "applied" are public in the helper; here go and done are fresh values, which
+// changes nothing for the questions asked (who could have made the record). Left out: the
+// SLH-DSA keys and the timestamp of the hello (public values), as in the relay's own models;
+// the steps of the relay's record keys, one every 65,536 records (pqtg-relay-ratchet-kem.vp),
+// which a round of a few short records each way does not reach; the helper's fifth message,
+// "failed", which B sends in place of "applied" when its WireGuard did not take the key.
+// Not in this model: what happens between a gateway and its own WireGuard (a local command,
+// or a command run on the firewall).
+//
+// First written on 9 December 2026 against a later, unreleased relay handshake; set on the
+// handshake of relay-4 on 10 December 2026 and run again (WIREGUARD-KEY-RESULTS-2026-12-09.md).
+
+attacker[active]
+
+principal B[
+    knows public label_c2s, label_s2c, n0, n1, lbl_tag
+    knows private server_sk
+    server_pk = PUBKEY(server_sk)
+    generates server_random
+]
+
+principal A[
+    knows public label_c2s, label_s2c, n0, n1, lbl_tag
+    knows private client_sk
+    client_pk = PUBKEY(client_sk)
+    generates client_random
+    generates kem_sk
+    kem_ek = PUBKEY(kem_sk)
+    hello_sig = SIGN(client_sk, HASH(client_random, kem_ek))
+]
+
+B -> A: [server_pk]
+A -> B: [client_pk]
+A -> B: client_random, kem_ek, hello_sig
+
+principal B[
+    _ = SIGNVERIF(client_pk, HASH(client_random, kem_ek), hello_sig)?
+    generates kem_r
+    kem_ss, kem_ct = KEM_ENCAP(kem_ek, kem_r)
+    transcript_b = HASH(HASH(client_random, server_random, kem_ek), kem_ct, client_pk, server_pk)
+    transcript_sig = SIGN(server_sk, transcript_b)
+    key_c2s_b = HASH(label_c2s, kem_ss, transcript_b)
+    key_s2c_b = HASH(label_s2c, kem_ss, transcript_b)
+]
+
+B -> A: server_random, kem_ct, transcript_sig
+
+principal A[
+    transcript_a = HASH(HASH(client_random, server_random, kem_ek), kem_ct, client_pk, server_pk)
+    _ = SIGNVERIF(server_pk, transcript_a, transcript_sig)?
+    kem_ss_a = KEM_DECAP(kem_sk, kem_ct)
+    key_c2s_a = HASH(label_c2s, kem_ss_a, transcript_a)
+    key_s2c_a = HASH(label_s2c, kem_ss_a, transcript_a)
+    generates psk
+    c_psk = AEAD_ENC(key_c2s_a, n0, psk, nil)
+]
+
+A -> B: c_psk
+
+principal B[
+    psk_b = AEAD_DEC(key_c2s_b, n0, c_psk, nil)?
+    tag_b = HASH(lbl_tag, psk_b)
+    c_ack = AEAD_ENC(key_s2c_b, n0, tag_b, nil)
+]
+
+B -> A: c_ack
+
+principal A[
+    tag_a = AEAD_DEC(key_s2c_a, n0, c_ack, nil)?
+    _ = ASSERT(tag_a, HASH(lbl_tag, psk))?
+    generates go
+    c_commit = AEAD_ENC(key_c2s_a, n1, go, nil)
+]
+
+A -> B: c_commit
+
+principal B[
+    go_b = AEAD_DEC(key_c2s_b, n1, c_commit, nil)?
+    generates done
+    c_applied = AEAD_ENC(key_s2c_b, n1, done, nil)
+]
+
+B -> A: c_applied
+
+principal A[
+    done_a = AEAD_DEC(key_s2c_a, n1, c_applied, nil)?
+]
+
+queries[
+    confidentiality? psk
+    confidentiality? psk_b
+    authentication? A -> B: c_psk
+    authentication? B -> A: c_ack
+    authentication? A -> B: c_commit
+    authentication? B -> A: c_applied
+]

@@ -1,0 +1,125 @@
+ Verifpal * Verification initiated for 'pqwg-handoff-kem-broken.vp' at 08:16:30 AM.
+     Info . Analyzing 2 parallel sessions per principal; per-session values and principals are suffixed #2.
+     Info . Attacker is configured as active.
+     Info . Running at phase 0.
+     FAIL x confidentiality? psk (Analysis 1)
+     FAIL x confidentiality? psk_b (Analysis 1)
+     FAIL x authentication? A -> B: c_psk (Analysis 6)
+     FAIL x authentication? A -> B: c_commit (Analysis 9)
+     FAIL x authentication? B -> A: c_ack (Analysis 48)
+     FAIL x authentication? B -> A: c_applied (Analysis 49)
+
+--------------------------------------------------
+ Verifpal * Verification completed for 'pqwg-handoff-kem-broken.vp' at 08:16:30 AM in 189ms.
+
+     FAIL x confidentiality? psk
+            Attack trace:
+            | 1. Attacker observes c_psk on the wire.
+            | 2. Attacker observes kem_ct on the wire.
+            | 3. Attacker is handed kem_sk by a leaks declaration.
+            | 4. Attacker opens kem_ct with kem_sk, obtaining kem_ss.
+            | 5. Attacker observes client_random on the wire.
+            | 6. Attacker observes server_random on the wire.
+            | 7. Attacker observes kem_ek on the wire.
+            | 8. Attacker constructs HASH(client_random, server_random, kem_ek).
+            | 9. Attacker observes client_pk on the wire.
+            | 10. Attacker observes server_pk on the wire.
+            | 11. Attacker constructs transcript_b.
+            | 12. Attacker constructs key_c2s_b.
+            | 13. Attacker opens c_psk with key_c2s_b, n0, obtaining psk.
+            > psk (psk) is obtained by Attacker.
+     FAIL x confidentiality? psk_b
+            Attack trace:
+            | 1. Attacker observes c_psk on the wire.
+            | 2. Attacker observes kem_ct on the wire.
+            | 3. Attacker is handed kem_sk by a leaks declaration.
+            | 4. Attacker opens kem_ct with kem_sk, obtaining kem_ss.
+            | 5. Attacker observes client_random on the wire.
+            | 6. Attacker observes server_random on the wire.
+            | 7. Attacker observes kem_ek on the wire.
+            | 8. Attacker constructs HASH(client_random, server_random, kem_ek).
+            | 9. Attacker observes client_pk on the wire.
+            | 10. Attacker observes server_pk on the wire.
+            | 11. Attacker constructs transcript_b.
+            | 12. Attacker constructs key_c2s_b.
+            | 13. Attacker opens c_psk with key_c2s_b, n0, obtaining psk.
+            > psk_b (psk) is obtained by Attacker.
+     FAIL x authentication? A -> B: c_psk
+            Attack trace:
+            | 1. Attacker observes kem_ct on the wire.
+            | 2. Attacker is handed kem_sk by a leaks declaration.
+            | 3. Attacker opens kem_ct with kem_sk, obtaining kem_ss.
+            | 4. Attacker observes client_random on the wire.
+            | 5. Attacker observes server_random on the wire.
+            | 6. Attacker observes kem_ek on the wire.
+            | 7. Attacker constructs HASH(client_random, server_random, kem_ek).
+            | 8. Attacker observes client_pk on the wire.
+            | 9. Attacker observes server_pk on the wire.
+            | 10. Attacker constructs transcript_b.
+            | 11. Attacker constructs key_c2s_b.
+            | 12. Attacker constructs AEAD_ENC(key_c2s_b, n0, nil, nil).
+            | 13. Attacker replaces c_psk (sent by A to B) with AEAD_ENC(key_c2s_b, n0, nil, nil). (c_psk was AEAD_ENC(key_c2s_a, n0, psk, nil))
+            | 14. B's AEAD_DEC(key_c2s_b, n0, AEAD_ENC(key_c2s_b, n0, nil, nil), nil)? passes — the attacker controls one of its inputs.
+            > c_psk (AEAD_ENC(key_c2s_b, n0, nil, nil)), sent by Attacker and not by A, is successfully used in AEAD_DEC(key_c2s_b, n0, c_psk, nil)? within B's state.
+     FAIL x authentication? B -> A: c_ack
+            Attack trace:
+            | 1. Attacker observes kem_ct on the wire.
+            | 2. Attacker is handed kem_sk by a leaks declaration.
+            | 3. Attacker opens kem_ct with kem_sk, obtaining kem_ss.
+            | 4. Attacker observes client_random on the wire.
+            | 5. Attacker observes server_random on the wire.
+            | 6. Attacker observes kem_ek on the wire.
+            | 7. During B's run (phase 0), attacker constructs HASH(client_random, server_random, kem_ek).
+            | 8. Attacker observes client_pk on the wire.
+            | 9. Attacker observes server_pk on the wire.
+            | 10. During B's run (phase 0), attacker constructs transcript_b.
+            | 11. During B's run (phase 0), attacker constructs key_s2c_b.
+            | 12. Attacker constructs AEAD_ENC(key_s2c_b, n0, nil, nil).
+            | 13. Attacker replaces c_ack (sent by B to A) with AEAD_ENC(key_s2c_b, n0, nil, nil). (c_ack was AEAD_ENC(key_s2c_b, n0, tag_b, nil))
+            | 14. A's AEAD_DEC(key_s2c_a, n0, AEAD_ENC(key_s2c_b, n0, nil, nil), nil)? passes — the attacker controls one of its inputs.
+            | 15. Attacker observes kem_ct#2 on the wire.
+            | 16. Attacker is handed kem_sk#2 by a leaks declaration.
+            | 17. Attacker opens kem_ct#2 with kem_sk#2, obtaining kem_r#2.
+            | 18. Attacker observes server_random#2 on the wire.
+            | 19. Attacker observes AEAD_ENC(key_s2c_b, n0, tag_b, nil) on the wire.
+            | 20. During B's run (phase 0), attacker opens AEAD_ENC(key_s2c_b, n0, tag_b, nil) with key_s2c_b, n0, obtaining tag_b.
+            > c_ack (AEAD_ENC(key_s2c_b, n0, nil, nil)), sent by Attacker and not by B, is successfully used in AEAD_DEC(key_s2c_a, n0, c_ack, nil)? within A's state.
+     FAIL x authentication? A -> B: c_commit
+            Attack trace:
+            | 1. Attacker observes kem_ct on the wire.
+            | 2. Attacker is handed kem_sk by a leaks declaration.
+            | 3. Attacker opens kem_ct with kem_sk, obtaining kem_ss.
+            | 4. Attacker observes client_random on the wire.
+            | 5. Attacker observes server_random on the wire.
+            | 6. Attacker observes kem_ek on the wire.
+            | 7. Attacker constructs HASH(client_random, server_random, kem_ek).
+            | 8. Attacker observes client_pk on the wire.
+            | 9. Attacker observes server_pk on the wire.
+            | 10. Attacker constructs transcript_b.
+            | 11. Attacker constructs key_c2s_b.
+            | 12. Attacker constructs AEAD_ENC(key_c2s_b, n1, nil, nil).
+            | 13. Attacker replaces c_commit (sent by A to B) with AEAD_ENC(key_c2s_b, n1, nil, nil). (c_commit was AEAD_ENC(key_c2s_a, n1, go, nil))
+            | 14. B's AEAD_DEC(key_c2s_b, n1, AEAD_ENC(key_c2s_b, n1, nil, nil), nil)? passes — the attacker controls one of its inputs.
+            > c_commit (AEAD_ENC(key_c2s_b, n1, nil, nil)), sent by Attacker and not by A, is successfully used in AEAD_DEC(key_c2s_b, n1, c_commit, nil)? within B's state.
+     FAIL x authentication? B -> A: c_applied
+            Attack trace:
+            | 1. Attacker observes kem_ct on the wire.
+            | 2. Attacker is handed kem_sk by a leaks declaration.
+            | 3. Attacker opens kem_ct with kem_sk, obtaining kem_ss.
+            | 4. Attacker observes client_random on the wire.
+            | 5. Attacker observes server_random on the wire.
+            | 6. Attacker observes kem_ek on the wire.
+            | 7. During B's run (phase 0), attacker constructs HASH(client_random, server_random, kem_ek).
+            | 8. Attacker observes client_pk on the wire.
+            | 9. Attacker observes server_pk on the wire.
+            | 10. During B's run (phase 0), attacker constructs transcript_b.
+            | 11. During B's run (phase 0), attacker constructs key_s2c_b.
+            | 12. Attacker constructs AEAD_ENC(key_s2c_b, n1, nil, nil).
+            | 13. Attacker replaces c_applied (sent by B to A) with AEAD_ENC(key_s2c_b, n1, nil, nil). (c_applied was AEAD_ENC(key_s2c_b, n1, done, nil))
+            | 14. A's AEAD_DEC(key_s2c_a, n1, AEAD_ENC(key_s2c_b, n1, nil, nil), nil)? passes — the attacker controls one of its inputs.
+            > c_applied (AEAD_ENC(key_s2c_b, n1, nil, nil)), sent by Attacker and not by B, is successfully used in AEAD_DEC(key_s2c_a, n1, c_applied, nil)? within A's state.
+
+--------------------------------------------------
+     FAIL x 6 of 6 queries failed.
+ Verifpal * Thank you for using Verifpal.
+c1c1a1a1a1a1

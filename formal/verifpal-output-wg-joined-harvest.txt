@@ -1,0 +1,20 @@
+ Verifpal * Verification initiated for 'pqwg-joined-harvest.vp' at 08:18:06 AM.
+     Info . Analyzing 2 parallel sessions per principal; per-session values and principals are suffixed #2.
+     Info . Attacker is configured as active.
+     Info . Running at phase 0.
+     Info . Running at phase 1.
+
+--------------------------------------------------
+ Verifpal * Verification completed for 'pqwg-joined-harvest.vp' at 08:18:13 AM in 7.01s.
+
+     PASS + confidentiality? m  [search exhausted at 2 sessions]
+     PASS + confidentiality? psk  [search exhausted at 2 sessions]
+     PASS + confidentiality? t_i2r_a  [search exhausted at 2 sessions]
+     PASS + confidentiality? t_i2r_b  [search exhausted at 2 sessions]
+     PASS + authentication? A -> B: d  [search exhausted at 2 sessions]
+     PASS + authentication? B -> A: conf  [search exhausted at 2 sessions]
+
+--------------------------------------------------
+     PASS + All 6 queries pass.
+ Verifpal * Thank you for using Verifpal.
+c0c0c0c0a0a0

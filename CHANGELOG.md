@@ -1,5 +1,50 @@
 # Changelog
 
+## Unreleased
+
+### `pqtg-wgkey`: the gateway gives WireGuard its preshared key (2026-12-10)
+
+- **What it is.** A program beside the gateway, `pqtg-wgkey` (`src/wgkey.rs`,
+  `src/bin/pqtg-wgkey.rs`). WireGuard's handshake keeps one slot against a
+  quantum attacker: an optional preshared key, mixed in last. At site A,
+  `renew` draws a 32 byte key from the operating system's random source,
+  sends it to site B through a relayed connection, a new one for each key,
+  and gives it to WireGuard after site B did. At site B, `serve` listens on
+  the loopback address, where the relay server delivers. One round at
+  start, then one a minute. The gateway, the relay and the wire are not
+  changed: the helper is a client of the relay like any other.
+- **How the key reaches WireGuard.** By a command, with the key in base64
+  on its standard input and never on a command line: `--wg wg0 --peer KEY`
+  runs `wg set wg0 peer KEY preshared-key /dev/stdin`; anything else goes
+  after `--`.
+- **The order of a round** (`lean/PQTGProofs/WireGuardKey.lean`, proved for
+  a model of the rounds, not for the code): B applies first and A only
+  after B's "applied"; a failed try is tried again after 2 s, 4 s, then
+  every 8 s, so that three tries fit in the 54 seconds a difference may
+  last unseen; when B has applied and A's own step fails, A keeps the key
+  and finishes alone.
+- **Symbolic models** (`formal/pqwg-*.vp`, 19 of them, Verifpal 1.4.10):
+  WireGuard's handshake with a preshared key, one round of the hand-off
+  through the relay's shipped handshake, and the two joined. In these
+  models an attacker who records the tunnel and later gets every Curve25519
+  private key of both ends and both gateways' long term signature keys does
+  not get the data; without the preshared key the same attacker does; the
+  data falls only when the relay's ML-KEM exchange and Curve25519 are both
+  broken. Tables and scope: `formal/WIREGUARD-KEY-RESULTS-2026-12-09.md`.
+- **Tests.** 13 in `src/wgkey.rs`. `tests/wgkey_model.rs` runs the two real
+  ends against a transcription of the Lean model, through random runs with
+  cuts, timeouts, refusals, restarts and reordering: a link by running, not
+  a proof of the program. `tests/wgkey_loopback.rs` runs `renew`, `serve`
+  and the program over real sockets with a stand-in for WireGuard.
+- **A trial with a real WireGuard, outside this repository.** Two Linux
+  containers on one computer, the kernel's WireGuard, the relay of 3.1.0:
+  one run met its 8 expectations of 8, written beforehand. A round took
+  24 ms (median).
+- **Not done, and not to be claimed.** No run on a real link or behind a
+  firewall. No proof of the program. The helper's "failed" message is not
+  in the symbolic models. One peer, one direction. No review by anyone
+  outside. `docs/WIREGUARD-KEY.md` has the setup and the limits.
+
 ## 3.1.3 (2026-12-13)
 
 Same wire versions and relay version as 3.1.2. One dependency only.

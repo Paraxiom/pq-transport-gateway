@@ -14,6 +14,7 @@ pub mod qkd_client;
 pub mod ratelimit;
 pub mod relay;
 pub mod replay;
+pub mod wgkey;
 
 pub use auth::Authenticator as AuthManager;
 pub use config::Config as ProxyConfig;

@@ -1,0 +1,35 @@
+ Verifpal * Verification initiated for 'pqwg-joined-kem-broken.vp' at 08:19:56 AM.
+     Info . Analyzing 3 parallel sessions per principal; per-session values and principals are suffixed #2 through #3.
+     Info . Attacker is configured as active.
+     Info . Running at phase 0.
+     FAIL x confidentiality? psk (Analysis 1)
+
+--------------------------------------------------
+ Verifpal * Verification completed for 'pqwg-joined-kem-broken.vp' at 08:20:02 AM in 5.59s.
+
+     PASS + confidentiality? m  [search exhausted at 3 sessions]
+     FAIL x confidentiality? psk
+            Attack trace:
+            | 1. Attacker observes c_psk on the wire.
+            | 2. Attacker observes kem_ct on the wire.
+            | 3. Attacker is handed kem_sk by a leaks declaration.
+            | 4. Attacker opens kem_ct with kem_sk, obtaining kem_ss.
+            | 5. Attacker observes client_random on the wire.
+            | 6. Attacker observes server_random on the wire.
+            | 7. Attacker observes kem_ek on the wire.
+            | 8. Attacker constructs HASH(client_random, server_random, kem_ek).
+            | 9. Attacker observes client_pk on the wire.
+            | 10. Attacker observes server_pk on the wire.
+            | 11. Attacker constructs transcript_b.
+            | 12. Attacker constructs key_c2s_b.
+            | 13. Attacker opens c_psk with key_c2s_b, n0, obtaining psk.
+            > psk (psk) is obtained by Attacker.
+     PASS + confidentiality? t_i2r_a  [search exhausted at 3 sessions]
+     PASS + confidentiality? t_i2r_b  [search exhausted at 3 sessions]
+     PASS + authentication? A -> B: d  [search exhausted at 3 sessions]
+     PASS + authentication? B -> A: conf  [search exhausted at 3 sessions]
+
+--------------------------------------------------
+     FAIL x 1 of 6 queries failed.
+ Verifpal * Thank you for using Verifpal.
+c0c1c0c0a0a0

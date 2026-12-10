@@ -1,0 +1,143 @@
+ Verifpal * Verification initiated for 'pqwg-joined-kem-broken-dh-later.vp' at 08:18:13 AM.
+     Info . Analyzing 2 parallel sessions per principal; per-session values and principals are suffixed #2.
+     Info . Attacker is configured as active.
+     Info . Running at phase 0.
+     FAIL x confidentiality? psk (Analysis 1)
+     Info . Running at phase 1.
+     FAIL x confidentiality? m (Analysis 4221)
+     FAIL x confidentiality? t_i2r_a (Analysis 4221)
+     FAIL x confidentiality? t_i2r_b (Analysis 4221)
+
+--------------------------------------------------
+ Verifpal * Verification completed for 'pqwg-joined-kem-broken-dh-later.vp' at 08:18:18 AM in 5.73s.
+
+     FAIL x confidentiality? m
+            Attack trace:
+            | 1. Attacker observes d on the wire.
+            | 2. Attacker observes epk_a on the wire.
+            | 3. Attacker constructs c1_a.
+            | 4. Attacker observes pk_b on the wire.
+            | 5. Attacker is handed e_a by a leaks declaration.
+            | 6. Attacker constructs es_a.
+            | 7. Attacker constructs c2_a.
+            | 8. Attacker is handed s_a by a leaks declaration.
+            | 9. Attacker constructs ss_a.
+            | 10. Attacker constructs c3_a.
+            | 11. Attacker observes epk_b on the wire.
+            | 12. Attacker constructs c4_b.
+            | 13. Attacker is handed e_b by a leaks declaration.
+            | 14. Attacker constructs ee_b.
+            | 15. Attacker constructs c5_b.
+            | 16. Attacker observes pk_a on the wire.
+            | 17. Attacker constructs se_b.
+            | 18. Attacker constructs c6_b.
+            | 19. Attacker observes c_psk on the wire.
+            | 20. Attacker observes kem_ct on the wire.
+            | 21. Attacker is handed kem_sk by a leaks declaration.
+            | 22. Attacker opens kem_ct with kem_sk, obtaining kem_ss.
+            | 23. Attacker observes client_random on the wire.
+            | 24. Attacker observes server_random on the wire.
+            | 25. Attacker observes kem_ek on the wire.
+            | 26. Attacker constructs HASH(client_random, server_random, kem_ek).
+            | 27. Attacker observes client_pk on the wire.
+            | 28. Attacker observes server_pk on the wire.
+            | 29. Attacker constructs transcript_b.
+            | 30. Attacker constructs key_c2s_b.
+            | 31. Attacker opens c_psk with key_c2s_b, n0, obtaining psk.
+            | 32. Attacker constructs c7_b.
+            | 33. Attacker constructs t_i2r_b.
+            | 34. Attacker opens d with t_i2r_b, n0, obtaining m.
+            > m (m) is obtained by Attacker.
+     FAIL x confidentiality? psk
+            Attack trace:
+            | 1. Attacker observes c_psk on the wire.
+            | 2. Attacker observes kem_ct on the wire.
+            | 3. Attacker is handed kem_sk by a leaks declaration.
+            | 4. Attacker opens kem_ct with kem_sk, obtaining kem_ss.
+            | 5. Attacker observes client_random on the wire.
+            | 6. Attacker observes server_random on the wire.
+            | 7. Attacker observes kem_ek on the wire.
+            | 8. Attacker constructs HASH(client_random, server_random, kem_ek).
+            | 9. Attacker observes client_pk on the wire.
+            | 10. Attacker observes server_pk on the wire.
+            | 11. Attacker constructs transcript_b.
+            | 12. Attacker constructs key_c2s_b.
+            | 13. Attacker opens c_psk with key_c2s_b, n0, obtaining psk.
+            > psk (psk) is obtained by Attacker.
+     FAIL x confidentiality? t_i2r_a
+            Attack trace:
+            | 1. Attacker observes epk_a on the wire.
+            | 2. Attacker constructs c1_a.
+            | 3. Attacker observes pk_b on the wire.
+            | 4. Attacker is handed e_a by a leaks declaration.
+            | 5. Attacker constructs es_a.
+            | 6. Attacker constructs c2_a.
+            | 7. Attacker is handed s_a by a leaks declaration.
+            | 8. Attacker constructs ss_a.
+            | 9. Attacker constructs c3_a.
+            | 10. Attacker observes epk_b on the wire.
+            | 11. Attacker constructs c4_b.
+            | 12. Attacker is handed e_b by a leaks declaration.
+            | 13. Attacker constructs ee_b.
+            | 14. Attacker constructs c5_b.
+            | 15. Attacker observes pk_a on the wire.
+            | 16. Attacker constructs se_b.
+            | 17. Attacker constructs c6_b.
+            | 18. Attacker observes c_psk on the wire.
+            | 19. Attacker observes kem_ct on the wire.
+            | 20. Attacker is handed kem_sk by a leaks declaration.
+            | 21. Attacker opens kem_ct with kem_sk, obtaining kem_ss.
+            | 22. Attacker observes client_random on the wire.
+            | 23. Attacker observes server_random on the wire.
+            | 24. Attacker observes kem_ek on the wire.
+            | 25. Attacker constructs HASH(client_random, server_random, kem_ek).
+            | 26. Attacker observes client_pk on the wire.
+            | 27. Attacker observes server_pk on the wire.
+            | 28. Attacker constructs transcript_b.
+            | 29. Attacker constructs key_c2s_b.
+            | 30. Attacker opens c_psk with key_c2s_b, n0, obtaining psk.
+            | 31. Attacker constructs c7_b.
+            | 32. Attacker constructs t_i2r_b.
+            > t_i2r_a (t_i2r_b) is obtained by Attacker.
+     FAIL x confidentiality? t_i2r_b
+            Attack trace:
+            | 1. Attacker observes epk_a on the wire.
+            | 2. Attacker constructs c1_a.
+            | 3. Attacker observes pk_b on the wire.
+            | 4. Attacker is handed e_a by a leaks declaration.
+            | 5. Attacker constructs es_a.
+            | 6. Attacker constructs c2_a.
+            | 7. Attacker is handed s_a by a leaks declaration.
+            | 8. Attacker constructs ss_a.
+            | 9. Attacker constructs c3_a.
+            | 10. Attacker observes epk_b on the wire.
+            | 11. Attacker constructs c4_b.
+            | 12. Attacker is handed e_b by a leaks declaration.
+            | 13. Attacker constructs ee_b.
+            | 14. Attacker constructs c5_b.
+            | 15. Attacker observes pk_a on the wire.
+            | 16. Attacker constructs se_b.
+            | 17. Attacker constructs c6_b.
+            | 18. Attacker observes c_psk on the wire.
+            | 19. Attacker observes kem_ct on the wire.
+            | 20. Attacker is handed kem_sk by a leaks declaration.
+            | 21. Attacker opens kem_ct with kem_sk, obtaining kem_ss.
+            | 22. Attacker observes client_random on the wire.
+            | 23. Attacker observes server_random on the wire.
+            | 24. Attacker observes kem_ek on the wire.
+            | 25. Attacker constructs HASH(client_random, server_random, kem_ek).
+            | 26. Attacker observes client_pk on the wire.
+            | 27. Attacker observes server_pk on the wire.
+            | 28. Attacker constructs transcript_b.
+            | 29. Attacker constructs key_c2s_b.
+            | 30. Attacker opens c_psk with key_c2s_b, n0, obtaining psk.
+            | 31. Attacker constructs c7_b.
+            | 32. Attacker constructs t_i2r_b.
+            > t_i2r_b (t_i2r_a) is obtained by Attacker.
+     PASS + authentication? A -> B: d  [search exhausted at 2 sessions]
+     PASS + authentication? B -> A: conf  [search exhausted at 2 sessions]
+
+--------------------------------------------------
+     FAIL x 4 of 6 queries failed.
+ Verifpal * Thank you for using Verifpal.
+c1c1c1c1a0a0

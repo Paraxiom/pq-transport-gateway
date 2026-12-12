@@ -194,6 +194,25 @@ impl Authenticator {
             }
             let comment = parts[2 + options.consumed..].join(" ");
 
+            // One key, one line. `verify_client` takes the first line it
+            // finds for a key, in the map's order, which changes from one
+            // start to the next: with a key on two lines, which options
+            // applied (`sae=`, `wire=`) was a matter of chance. The first
+            // line now stands and a later one is dropped, like any other
+            // line that cannot be used.
+            if let Some(first) = keys.values().find(|k: &&AuthorizedKey| {
+                k.falcon_public_key == falcon_pk && k.sphincs_public_key == sphincs_pk
+            }) {
+                warn!(
+                    "authorized_keys line {}: this key is already authorized by an earlier \
+                     line, as {}, and that line's options apply; this line is ignored. Keep \
+                     one line for each key",
+                    line_no + 1,
+                    first.key_id
+                );
+                continue;
+            }
+
             let key_id = format!("key-{line_no}");
 
             keys.insert(
@@ -425,6 +444,29 @@ mod tests {
     }
 
     const ALG: &str = "falcon512+slh-dsa-shake128f";
+
+    /// A key on two lines: the first line stands, whatever the second says,
+    /// on every start. Up to 3.1.0 both were kept and which one a client met
+    /// changed from start to start.
+    #[test]
+    fn a_key_on_two_lines_keeps_its_first_line_on_every_start() {
+        let content = format!(
+            "{ALG} {k} sae=sae-narrow first\n{ALG} {k} sae=sae-narrow,sae-wide second\n\
+             {ALG} {other} third\n",
+            k = line_key(1),
+            other = line_key(2)
+        );
+        for _ in 0..40 {
+            let auth = Authenticator {
+                authorized_keys: load(&content),
+            };
+            assert_eq!(auth.authorized_count(), 2);
+            let key = auth.verify_client(&[1u8; 897], &[1u8; 32]).unwrap();
+            assert_eq!((key.key_id.as_str(), key.comment.as_str()), ("key-0", "first"));
+            assert_eq!(key.sae_ids, ["sae-narrow"]);
+            assert_eq!(auth.verify_client(&[2u8; 897], &[2u8; 32]).unwrap().key_id, "key-2");
+        }
+    }
 
     /// Every line written before the option existed is a 3.2 key. No existing
     /// file gives a client wire 2.1.

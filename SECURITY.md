@@ -37,7 +37,8 @@ We follow coordinated disclosure. Because PQTG addresses a known class of vulner
 
 | Version | Supported | Notes |
 |---|---|---|
-| 3.1.x | Yes | Gateway wire `3.2`, and `2.1` only where the operator switches it on; relay `relay-4`. Uses `paraxiom-pqc` 0.2. |
+| 3.1.1 | Yes | Gateway wire `3.2`, and `2.1` only where the operator switches it on; relay `relay-4`. Uses `paraxiom-pqc` 0.2. |
+| 3.1.0 | **No** | Did not enforce `proxy.max_connections`, and six lesser findings of a review (`CHANGELOG.md`, 3.1.1). Superseded by 3.1.1, which speaks the same wire versions. |
 | 3.0.0 | **No** | Wire `2.1` accepted from every listed key, SAE IDs not bound to clients (advisory of 2026-11-12 below). Superseded by 3.1.0, which speaks the same wire versions. |
 | 2.0.0 | **No** | Affected by the gateway session nonce reuse (advisory of 2026-10-14 below). Superseded by 3.0.0; do not use. Not wire-compatible with 3.0.0. |
 | 1.0.0 | **No** | Yanked. Its handshake did not produce a shared secret. |

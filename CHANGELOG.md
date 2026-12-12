@@ -45,10 +45,10 @@ Same wire versions and relay version as 3.1.0.
 
 - **One relay client could fill the relay's hello replay guard**, which then
   refuses every new tunnel: one allow-listed client, or anyone where
-  `relay.allow_any_client` is on, with about 271 hellos a second. The relay
-  server now counts handshakes per client and minute (see 5 above), and
-  remembers only the hellos it counted. The number 600 is a bound on abuse
-  chosen in the review, not a measured value. `tests/relay_replay_guard.rs`.
+  `relay.allow_any_client` is on. The relay server now counts handshakes
+  per client and minute (see 5 above), and remembers only the hellos it
+  counted. The number 600 is a bound on abuse chosen in the review, not a
+  measured value. `tests/relay_replay_guard.rs`.
 
 ## 3.1.0 (2026-11-13)
 

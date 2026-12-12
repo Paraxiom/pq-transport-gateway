@@ -11,7 +11,8 @@ in this one.
   stays `ring`, as before; no OpenSSL and no `aws-lc` come in. `h2` is no longer
   built: the link speaks HTTP/1.1.
 - **`paraxiom-pqc` 0.2.1 to 0.3.3**, the supported line. The gateway uses its
-  ML-KEM and signatures; the corrections of 0.3.3 are in parts it does not use.
+  ML-KEM and its deterministic `sign` and `verify`; the corrections of 0.3.3 are
+  in parts it does not use (`qrng`, `combiner`, hedged ML-DSA signing).
 - Compatible updates: `serde_json` 1.0.157, `url` 2.5.9, `tokio` 1.54.2,
   `rustix` 1.1.6, and the yanked `serde` 1.0.229 replaced by 1.0.230.
 

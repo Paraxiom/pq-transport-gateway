@@ -309,6 +309,12 @@ pub struct RelayConfig {
     /// every handshake. Only for a backend that authenticates its own peers.
     #[serde(default)]
     pub allow_any_client: bool,
+    /// Server mode: how many handshakes one client is admitted with in any
+    /// minute. A client is a fingerprint of `authorized_clients`, or a source
+    /// address where `allow_any_client` is set. Default 600: a bound on
+    /// abuse, far above what a client that redials needs.
+    #[serde(default = "default_relay_client_handshakes_per_minute")]
+    pub client_handshakes_per_minute: u32,
 }
 
 fn default_relay_mode() -> String {
@@ -317,6 +323,10 @@ fn default_relay_mode() -> String {
 
 fn default_relay_max_connections() -> usize {
     256
+}
+
+fn default_relay_client_handshakes_per_minute() -> u32 {
+    crate::relay::DEFAULT_CLIENT_HANDSHAKES_PER_MINUTE
 }
 
 impl Default for RelayConfig {
@@ -332,6 +342,7 @@ impl Default for RelayConfig {
             allow_unpinned: false,
             authorized_clients: Vec::new(),
             allow_any_client: false,
+            client_handshakes_per_minute: default_relay_client_handshakes_per_minute(),
         }
     }
 }
@@ -396,6 +407,11 @@ impl RelayConfig {
             "server" => {
                 if self.listen.is_none() {
                     anyhow::bail!("relay.mode = \"server\" requires relay.listen");
+                }
+                if self.client_handshakes_per_minute == 0 {
+                    anyhow::bail!(
+                        "relay.client_handshakes_per_minute is 0, which refuses every client"
+                    );
                 }
                 if self.backend.is_none() {
                     anyhow::bail!("relay.mode = \"server\" requires relay.backend");

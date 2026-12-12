@@ -143,7 +143,8 @@ fn spawn_relay(config: Arc<Config>) -> Result<()> {
                         return;
                     }
                 };
-                let server = RelayServer::new(identity, backend, max, clients);
+                let server = RelayServer::new(identity, backend, max, clients)
+                    .with_client_handshakes_per_minute(config.relay.client_handshakes_per_minute);
                 if let Err(e) = server.serve(listener).await {
                     error!("relay server exited: {e}");
                 }

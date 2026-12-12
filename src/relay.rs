@@ -97,6 +97,7 @@ use crate::crypto::{
     SLH_DSA_SHAKE128F_VK_LEN,
 };
 use crate::kdf;
+use crate::ratelimit::ClientLimiter;
 use crate::replay::{ReplayGuard, Verdict};
 
 /// Relay wire version. Distinct from the gateway protocol's "2.0" so the two
@@ -129,10 +130,30 @@ const HELLO_MAX_SKEW_SECS: u64 = 120;
 /// twice the skew, one second short.
 const HELLO_REPLAY_WINDOW: Duration = ReplayGuard::window_for_skew(HELLO_MAX_SKEW_SECS);
 
-/// Replay cache capacity. Only signature-valid, in-window hellos from
-/// allow-listed clients are ever inserted, so it cannot be filled by a
-/// stranger; sized for a few hundred handshakes per second over the window.
+/// Replay cache capacity. Only hellos that are signed, in the window and
+/// within their client's allowance (`DEFAULT_CLIENT_HANDSHAKES_PER_MINUTE`)
+/// are inserted, so one client holds at most five minutes' allowance of it:
+/// 3,000 entries at the default.
 const HELLO_REPLAY_CACHE_ENTRIES: usize = 65_536;
+
+/// How many hellos of one client the relay server admits in any minute,
+/// unless `relay.client_handshakes_per_minute` says otherwise. A client is a
+/// fingerprint of the allow-list or, where the relay accepts any client
+/// (and a new key costs nothing), a source address.
+///
+/// Up to 3.1.0 there was no such limit, and every signed hello went into the
+/// replay guard, which refuses everyone once it is full: one allow-listed
+/// client, or any stranger where any client is accepted, could keep every
+/// new tunnel out with about 271 hellos a second.
+///
+/// 600 a minute is far above what an honest client needs: one address holds
+/// at most `MAX_CONNECTIONS_PER_IP` (32) tunnels at a time, so it would have
+/// to replace each of them every three seconds to get there. It is a bound
+/// on abuse, not a tuned value.
+pub const DEFAULT_CLIENT_HANDSHAKES_PER_MINUTE: u32 = 600;
+
+/// Above this many names, the handshake limiter forgets the idle ones.
+const HANDSHAKE_LIMITER_SWEEP_ABOVE: usize = 4_096;
 
 /// Largest handshake message accepted. A hello is about 2.2 KB; this leaves
 /// headroom without letting a peer force a large allocation before it has
@@ -969,11 +990,44 @@ pub async fn client_handshake(
 /// which binds this `kem_ek` to the presented identity), freshness of the
 /// signed timestamp, and first sight in the replay guard. Only then does the
 /// server encapsulate.
+///
+/// This form puts no limit on how many hellos one client is admitted with:
+/// the relay server itself uses [`server_handshake_limited`]. Kept for the
+/// library API and the tests; the binary never calls it, hence the bin-side
+/// allow.
+#[allow(dead_code)]
 pub async fn server_handshake(
     stream: &mut TcpStream,
     identity: &PqKeyExchange,
     clients: &ClientPolicy,
     guard: &Mutex<ReplayGuard>,
+) -> Result<RelaySession> {
+    admit_and_answer(stream, identity, clients, guard, None).await
+}
+
+/// [`server_handshake`], with the client's allowance of handshakes: a hello
+/// that passed every check is counted in `handshakes` and remembered in the
+/// replay guard as one step, and one that is over the allowance is refused
+/// and not remembered. So the allowance bounds a client's share of the
+/// guard too. `source` is the address the connection came from; it is what
+/// is counted where any client is accepted.
+pub async fn server_handshake_limited(
+    stream: &mut TcpStream,
+    identity: &PqKeyExchange,
+    clients: &ClientPolicy,
+    guard: &Mutex<ReplayGuard>,
+    handshakes: &Mutex<ClientLimiter>,
+    source: IpAddr,
+) -> Result<RelaySession> {
+    admit_and_answer(stream, identity, clients, guard, Some((handshakes, source))).await
+}
+
+async fn admit_and_answer(
+    stream: &mut TcpStream,
+    identity: &PqKeyExchange,
+    clients: &ClientPolicy,
+    guard: &Mutex<ReplayGuard>,
+    limit: Option<(&Mutex<ClientLimiter>, IpAddr)>,
 ) -> Result<RelaySession> {
     let raw = read_len_prefixed(stream, MAX_HELLO_BYTES).await?;
     let hello: RelayHello = bincode::deserialize(&raw)?;
@@ -1028,19 +1082,51 @@ pub async fn server_handshake(
         ));
     }
     {
+        // Who the handshake is counted for: the key, where keys are listed;
+        // the source address, where anyone may bring a key of their own.
+        let counted_as = match clients {
+            ClientPolicy::Authorized(_) => format_fingerprint(&presented),
+            ClientPolicy::AnyClient => match limit {
+                Some((_, source)) => crate::proxy::source_of(source).to_string(),
+                None => String::new(),
+            },
+        };
+        let now = Instant::now();
         let mut guard = guard.lock().unwrap_or_else(|p| p.into_inner());
-        match guard.check_and_insert(hello.client_random, Instant::now()) {
-            Verdict::Fresh => {}
-            Verdict::Replay => {
+        // Counted only when the hello is neither a replay nor refused for
+        // lack of room, and remembered only when it is counted.
+        let verdict = guard.check_and_insert_if(hello.client_random, now, || {
+            let Some((handshakes, _)) = limit else {
+                return Ok(());
+            };
+            let mut handshakes = handshakes.lock().unwrap_or_else(|p| p.into_inner());
+            if handshakes.clients() > HANDSHAKE_LIMITER_SWEEP_ABOVE {
+                handshakes.forget_idle(now);
+            }
+            if handshakes.allow(&counted_as, now) {
+                Ok(())
+            } else {
+                Err(handshakes.limit())
+            }
+        });
+        match verdict {
+            Ok(Verdict::Fresh) => {}
+            Ok(Verdict::Replay) => {
                 return Err(anyhow!(
                 "replayed relay hello: this client_random was already admitted inside the window"
             ))
             }
-            Verdict::Full => {
+            Ok(Verdict::Full) => {
                 return Err(anyhow!(
                     "relay hello replay cache full at {} entries; refusing rather than reopening \
                      the replay window",
                     guard.len()
+                ))
+            }
+            Err(per_minute) => {
+                return Err(anyhow!(
+                    "relay client {counted_as} is over its limit of {per_minute} handshakes per \
+                     minute (relay.client_handshakes_per_minute)"
                 ))
             }
         }
@@ -1241,6 +1327,8 @@ pub struct RelayServer {
     clients: Arc<ClientPolicy>,
     /// Admitted hello identifiers inside the freshness window (replay guard).
     guard: Arc<Mutex<ReplayGuard>>,
+    /// Each client's handshakes of the last minute.
+    handshakes: Arc<Mutex<ClientLimiter>>,
 }
 
 impl RelayServer {
@@ -1261,7 +1349,17 @@ impl RelayServer {
                 HELLO_REPLAY_WINDOW,
                 HELLO_REPLAY_CACHE_ENTRIES,
             ))),
+            handshakes: Arc::new(Mutex::new(ClientLimiter::per_minute(
+                DEFAULT_CLIENT_HANDSHAKES_PER_MINUTE,
+            ))),
         }
+    }
+
+    /// Another allowance of handshakes per client and minute than
+    /// [`DEFAULT_CLIENT_HANDSHAKES_PER_MINUTE`] (`relay.client_handshakes_per_minute`).
+    pub fn with_client_handshakes_per_minute(mut self, per_minute: u32) -> Self {
+        self.handshakes = Arc::new(Mutex::new(ClientLimiter::per_minute(per_minute)));
+        self
     }
 
     /// Number of connections currently being relayed. Library API (tests and
@@ -1324,6 +1422,7 @@ impl RelayServer {
             let backend = self.backend;
             let clients = self.clients.clone();
             let replay = self.guard.clone();
+            let handshakes = self.handshakes.clone();
             self.live.fetch_add(1, Ordering::Relaxed);
             // The guard decrements both counters on drop, so the accounting is
             // correct even if the task below returns early or panics.
@@ -1336,7 +1435,8 @@ impl RelayServer {
             tokio::spawn(async move {
                 let _guard = guard;
                 if let Err(e) =
-                    handle_inbound(stream, peer, identity, backend, clients, replay).await
+                    handle_inbound(stream, peer, identity, backend, clients, replay, handshakes)
+                        .await
                 {
                     debug!("relay connection from {peer} ended: {e}");
                 }
@@ -1352,11 +1452,19 @@ async fn handle_inbound(
     backend: SocketAddr,
     clients: Arc<ClientPolicy>,
     guard: Arc<Mutex<ReplayGuard>>,
+    handshakes: Arc<Mutex<ClientLimiter>>,
 ) -> Result<()> {
     configure_socket(&stream, "inbound");
     let session = match tokio::time::timeout(
         HANDSHAKE_TIMEOUT,
-        server_handshake(&mut stream, &identity, &clients, &guard),
+        server_handshake_limited(
+            &mut stream,
+            &identity,
+            &clients,
+            &guard,
+            &handshakes,
+            peer.ip(),
+        ),
     )
     .await
     {

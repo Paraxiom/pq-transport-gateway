@@ -98,7 +98,10 @@ impl ReplayGuard {
     }
 
     /// Present an identifier at time `now`. Expired entries are swept first,
-    /// so a full cache made of stale entries does not refuse anyone.
+    /// so a full cache made of stale entries does not refuse anyone. For the
+    /// library API and the tests: the binary's callers all have a condition
+    /// of their own and use `check_and_insert_if`, hence the bin-side allow.
+    #[allow(dead_code)]
     pub fn check_and_insert(&mut self, id: [u8; 32], now: Instant) -> Verdict {
         match self.check_and_insert_if(id, now, || Ok::<(), std::convert::Infallible>(())) {
             Ok(verdict) => verdict,

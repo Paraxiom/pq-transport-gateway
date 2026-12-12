@@ -16,6 +16,9 @@ Same wire versions and relay version as 3.1.0.
 3. **A key on two lines of `authorized_keys` keeps its first line.** The
    later line is ignored, with a warning.
 4. **A key manager that answers with a redirect is an error.**
+5. **A relay server admits 600 handshakes a minute from one client** (a
+   listed fingerprint, or a source address where `allow_any_client` is set).
+   `client_handshakes_per_minute` under `[relay]` changes it.
 
 ### Security fixes
 
@@ -40,12 +43,12 @@ Same wire versions and relay version as 3.1.0.
   `wire=`) of one line or the other, differently from start to start. See 3
   above.
 
-### Known and not fixed here
-
-- The relay has no limit on handshakes per client or source: one
-  allow-listed client, or anyone where `relay.allow_any_client` is on, can
-  fill the relay's hello replay guard and stop new tunnels while it keeps
-  sending. `tests/relay_replay_guard.rs` shows it (`--ignored`).
+- **One relay client could fill the relay's hello replay guard**, which then
+  refuses every new tunnel: one allow-listed client, or anyone where
+  `relay.allow_any_client` is on, with about 271 hellos a second. The relay
+  server now counts handshakes per client and minute (see 5 above), and
+  remembers only the hellos it counted. The number 600 is a bound on abuse
+  chosen in the review, not a measured value. `tests/relay_replay_guard.rs`.
 
 ## 3.1.0 (2026-11-13)
 

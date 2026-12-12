@@ -128,7 +128,7 @@ enum NoPlace {
 /// What counts as one source: an IPv4 address (also when it arrives as an
 /// IPv4-mapped IPv6 address on a dual-stack socket), or an IPv6 /64, since a
 /// single host usually has a whole /64 to connect from.
-fn source_of(ip: IpAddr) -> IpAddr {
+pub(crate) fn source_of(ip: IpAddr) -> IpAddr {
     match ip.to_canonical() {
         IpAddr::V6(v6) => {
             let mut bytes = v6.octets();

@@ -82,6 +82,25 @@ impl ClientLimiter {
         events.push_back(now);
         true
     }
+
+    /// How many clients the limiter holds a queue for.
+    pub fn clients(&self) -> usize {
+        self.allowed.len()
+    }
+
+    /// Forget every client with no allowed event younger than `window`. For
+    /// a caller whose clients are not a fixed list (the relay counts by
+    /// source address when it accepts any client): without this, each new
+    /// name would leave an empty queue behind for ever. Forgetting changes
+    /// no answer: an empty queue and no queue allow the same.
+    pub fn forget_idle(&mut self, now: Instant) {
+        let window = self.window;
+        self.allowed.retain(|_, events| {
+            events
+                .back()
+                .is_some_and(|newest| now.saturating_duration_since(*newest) < window)
+        });
+    }
 }
 
 #[cfg(test)]
@@ -91,6 +110,21 @@ mod tests {
 
     fn at(start: Instant, millis: u64) -> Instant {
         start + Duration::from_millis(millis)
+    }
+
+    #[test]
+    fn idle_clients_are_forgotten_and_the_answers_stay_the_same() {
+        let start = Instant::now();
+        let mut limiter = ClientLimiter::per_minute(1);
+        assert!(limiter.allow("old", at(start, 0)));
+        assert!(limiter.allow("recent", at(start, 30_000)));
+        assert_eq!(limiter.clients(), 2);
+        // "old" had its last event a minute ago and is forgotten; "recent"
+        // is kept, and still counts.
+        limiter.forget_idle(at(start, 60_000));
+        assert_eq!(limiter.clients(), 1);
+        assert!(!limiter.allow("recent", at(start, 60_001)));
+        assert!(limiter.allow("old", at(start, 60_001)));
     }
 
     #[test]

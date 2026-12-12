@@ -1655,9 +1655,14 @@ async fn a_key_request_cannot_write_an_audit_line_of_any_size() {
         )
         .unwrap();
     write_frame(&mut s, &frame).await.unwrap();
-    let _ = read_frame(&mut s).await;
+    let answer = read_frame(&mut s).await;
     drop(s);
-    let _ = gw.outcome.await.unwrap();
+    let outcome = gw.outcome.await.unwrap();
+    // If the gateway refuses the request, it says why and serves nothing.
+    if let Err(e) = &outcome {
+        assert!(answer.is_none(), "a refused request got an answer");
+        assert!(format!("{e:#}").contains("KeyRequest.key_id too long"), "{e:#}");
+    }
 
     let text = std::fs::read_to_string(audit).unwrap();
     let longest = text
@@ -1670,4 +1675,30 @@ async fn a_key_request_cannot_write_an_audit_line_of_any_size() {
         longest < 4096,
         "one key request wrote an audit line of {longest} bytes"
     );
+}
+
+/// Labels at their bounds are served; the bound is on bytes.
+#[tokio::test]
+async fn a_key_request_with_labels_at_their_bounds_is_served() {
+    use pq_qkd_proxy::proxy::{MAX_REQUEST_KEY_ID_BYTES, MAX_REQUEST_PURPOSE_BYTES};
+    let me = PqKeyExchange::new().unwrap();
+    let gw = start_gateway(&me).await;
+    let mut s = TcpStream::connect(gw.addr).await.unwrap();
+    let mut session = client_v3(&mut s, &me, &gw.pin, "3.2", false).await.unwrap();
+    let request = KeyRequest {
+        key_id: "k".repeat(MAX_REQUEST_KEY_ID_BYTES),
+        size: 32,
+        purpose: "p".repeat(MAX_REQUEST_PURPOSE_BYTES),
+    };
+    let frame = session
+        .sign_and_encrypt(
+            &bincode::serialize(&request).unwrap(),
+            me.falcon_signing_key(),
+        )
+        .unwrap();
+    write_frame(&mut s, &frame).await.unwrap();
+    let response = read_frame(&mut s).await.expect("a response");
+    open_response(&mut session, &response);
+    drop(s);
+    gw.outcome.await.unwrap().unwrap();
 }

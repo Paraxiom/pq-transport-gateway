@@ -670,6 +670,32 @@ const PROTOCOL_VERSION: &str = WIRE_2_1;
 const PROTOCOL_VERSION_V3: &str = WIRE_3_2;
 const MAX_HELLO_BYTES: usize = 16 * 1024;
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
+
+/// Longest `key_id` and `purpose` of a key request, in bytes. Both are the
+/// client's own labels: the gateway does not act on either, and writes
+/// `key_id` to the audit log with every request. An ETSI 014 key_ID is a
+/// UUID, 36 bytes. Without a bound a request could carry a megabyte there
+/// (`MAX_REQUEST_BYTES`), and every request would write that megabyte to
+/// the audit log.
+pub const MAX_REQUEST_KEY_ID_BYTES: usize = 128;
+pub const MAX_REQUEST_PURPOSE_BYTES: usize = 256;
+
+/// A request whose labels are over their bounds is refused before it is
+/// counted, logged or served. The refusal ends the session, as any other
+/// request the gateway cannot accept does.
+fn check_request_labels(request: &KeyRequest) -> Result<()> {
+    for (name, len, max) in [
+        ("key_id", request.key_id.len(), MAX_REQUEST_KEY_ID_BYTES),
+        ("purpose", request.purpose.len(), MAX_REQUEST_PURPOSE_BYTES),
+    ] {
+        if len > max {
+            return Err(anyhow!(
+                "KeyRequest.{name} too long: {len} bytes (max {max})"
+            ));
+        }
+    }
+    Ok(())
+}
 /// Sanity cap on the client-supplied SAE-ID (ETSI 014 SAE_IDs are short
 /// logical labels; anything longer is malformed or hostile).
 use crate::qkd_client::MAX_SAE_ID_BYTES;
@@ -1460,6 +1486,7 @@ impl ProxyServer {
             // the connection here, before any key is requested.
             let request_bytes = session.decrypt_and_verify(&encrypted)?;
             let request: KeyRequest = bincode::deserialize(&request_bytes)?;
+            check_request_labels(&request)?;
 
             // The client's allowance of key requests, over all its sessions.
             // Counted once the request has opened and its signature has

@@ -462,9 +462,15 @@ mod tests {
             };
             assert_eq!(auth.authorized_count(), 2);
             let key = auth.verify_client(&[1u8; 897], &[1u8; 32]).unwrap();
-            assert_eq!((key.key_id.as_str(), key.comment.as_str()), ("key-0", "first"));
+            assert_eq!(
+                (key.key_id.as_str(), key.comment.as_str()),
+                ("key-0", "first")
+            );
             assert_eq!(key.sae_ids, ["sae-narrow"]);
-            assert_eq!(auth.verify_client(&[2u8; 897], &[2u8; 32]).unwrap().key_id, "key-2");
+            assert_eq!(
+                auth.verify_client(&[2u8; 897], &[2u8; 32]).unwrap().key_id,
+                "key-2"
+            );
         }
     }
 

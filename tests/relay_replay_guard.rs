@@ -28,7 +28,8 @@ async fn a_stranger_cannot_shut_an_open_relay_to_everyone_else() {
             let mut outcomes = Vec::new();
             for _ in 0..5 {
                 let (mut stream, _) = listener.accept().await.unwrap();
-                let r = server_handshake(&mut stream, &server, &ClientPolicy::AnyClient, &guard).await;
+                let r =
+                    server_handshake(&mut stream, &server, &ClientPolicy::AnyClient, &guard).await;
                 outcomes.push(r.map(|_| ()).map_err(|e| e.to_string()));
             }
             outcomes
@@ -39,7 +40,9 @@ async fn a_stranger_cannot_shut_an_open_relay_to_everyone_else() {
     let stranger = PqKeyExchange::new().unwrap();
     for _ in 0..4 {
         let mut s = TcpStream::connect(addr).await.unwrap();
-        client_handshake(&mut s, &stranger, pin).await.expect("an open relay accepts a stranger");
+        client_handshake(&mut s, &stranger, pin)
+            .await
+            .expect("an open relay accepts a stranger");
     }
     // Someone else now wants one.
     let validator = PqKeyExchange::new().unwrap();

@@ -1564,7 +1564,10 @@ async fn a_client_over_its_handshake_limit_does_not_fill_the_replay_guard() {
     let mut served = 0;
     for _ in 0..6 {
         let mut s = TcpStream::connect(gw.addr).await.unwrap();
-        if client_v3(&mut s, &noisy, &gw.pin, "3.2", false).await.is_ok() {
+        if client_v3(&mut s, &noisy, &gw.pin, "3.2", false)
+            .await
+            .is_ok()
+        {
             served += 1;
         }
     }
@@ -1622,7 +1625,10 @@ async fn hellos_refused_for_their_sae_do_not_fill_the_replay_guard() {
     let outcomes = gw.outcomes.await.unwrap();
     for i in 0..6 {
         let why = reason(&outcomes, i);
-        assert!(why.contains("not among the SAE IDs"), "connection {i}: {why}");
+        assert!(
+            why.contains("not among the SAE IDs"),
+            "connection {i}: {why}"
+        );
     }
     assert!(
         mine.is_ok(),
@@ -1661,7 +1667,10 @@ async fn a_key_request_cannot_write_an_audit_line_of_any_size() {
     // If the gateway refuses the request, it says why and serves nothing.
     if let Err(e) = &outcome {
         assert!(answer.is_none(), "a refused request got an answer");
-        assert!(format!("{e:#}").contains("KeyRequest.key_id too long"), "{e:#}");
+        assert!(
+            format!("{e:#}").contains("KeyRequest.key_id too long"),
+            "{e:#}"
+        );
     }
 
     let text = std::fs::read_to_string(audit).unwrap();

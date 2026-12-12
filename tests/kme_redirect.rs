@@ -34,7 +34,8 @@ async fn a_redirect_from_the_key_manager_is_not_followed() {
 
     let kme = MockServer::start_async().await;
     kme.mock_async(|when, then| {
-        when.method(POST).path("/api/v1/keys/default-slave/enc_keys");
+        when.method(POST)
+            .path("/api/v1/keys/default-slave/enc_keys");
         then.status(307).header(
             "Location",
             elsewhere.url("/api/v1/keys/default-slave/enc_keys"),
@@ -55,7 +56,9 @@ async fn a_redirect_from_the_key_manager_is_not_followed() {
         "the key request followed a redirect to another address (with the API key: {}), and the \
          gateway took what came back as a QKD key: {:?}",
         with_api_key.hits_async().await > 0,
-        got.as_ref().map(|k| k.key_id().to_string()).map_err(|e| e.to_string())
+        got.as_ref()
+            .map(|k| k.key_id().to_string())
+            .map_err(|e| e.to_string())
     );
     assert!(got.is_err(), "a redirect is not a key");
 }

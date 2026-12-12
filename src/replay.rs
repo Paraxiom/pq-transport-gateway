@@ -168,18 +168,30 @@ mod tests {
         let mut guard = ReplayGuard::for_skew(120, 2);
         let t0 = Instant::now();
         // Not admitted: nothing is remembered, and it can be presented again.
-        assert_eq!(guard.check_and_insert_if([1; 32], t0, || Err("no")), Err("no"));
+        assert_eq!(
+            guard.check_and_insert_if([1; 32], t0, || Err("no")),
+            Err("no")
+        );
         assert!(guard.is_empty());
-        assert_eq!(guard.check_and_insert_if([1; 32], t0, || Ok::<(), &str>(())), Ok(Verdict::Fresh));
+        assert_eq!(
+            guard.check_and_insert_if([1; 32], t0, || Ok::<(), &str>(())),
+            Ok(Verdict::Fresh)
+        );
         // A replay and a full guard are found before the caller is asked.
         let asked = std::cell::Cell::new(false);
         let ask = || {
             asked.set(true);
             Ok::<(), &str>(())
         };
-        assert_eq!(guard.check_and_insert_if([1; 32], t0, ask), Ok(Verdict::Replay));
+        assert_eq!(
+            guard.check_and_insert_if([1; 32], t0, ask),
+            Ok(Verdict::Replay)
+        );
         assert_eq!(guard.check_and_insert([2; 32], t0), Verdict::Fresh);
-        assert_eq!(guard.check_and_insert_if([3; 32], t0, ask), Ok(Verdict::Full));
+        assert_eq!(
+            guard.check_and_insert_if([3; 32], t0, ask),
+            Ok(Verdict::Full)
+        );
         assert!(!asked.get());
     }
 

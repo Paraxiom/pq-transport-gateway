@@ -41,7 +41,11 @@ fn start_gateway(max_connections: usize) -> Gateway {
     let dir = std::env::temp_dir().join(format!("pqtg-connection-limit-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("authorized_keys"), "").unwrap();
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
     // Listens on every loopback address, so a test can come from two sources.
     let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
     let config = format!(
@@ -77,7 +81,12 @@ audit_enabled = false
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let gw = Gateway { child, addr, dir, _kme: kme };
+    let gw = Gateway {
+        child,
+        addr,
+        dir,
+        _kme: kme,
+    };
     // Wait until it accepts. The probe is closed at once, and the gateway is
     // given a moment to notice, so it does not count below.
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -110,7 +119,14 @@ fn closed_by_the_gateway(stream: &mut TcpStream, wait: Duration) -> bool {
     match stream.read(&mut byte) {
         Ok(0) => true,
         Ok(_) => panic!("the gateway sent data to a connection that said nothing"),
-        Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => false,
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            ) =>
+        {
+            false
+        }
         Err(_) => true,
     }
 }

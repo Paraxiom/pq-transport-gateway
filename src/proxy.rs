@@ -37,11 +37,13 @@ use crate::{
 };
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::net::SocketAddr;
+use socket2::{SockRef, TcpKeepalive};
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
+use tokio::net::{TcpListener, TcpStream};
 use tracing::{debug, error, info, warn};
 use zeroize::Zeroizing;
 
@@ -62,6 +64,103 @@ pub struct ProxyServer {
     /// At most one loud log line a minute for each alarm about one SAE. The
     /// audit log gets every alarm.
     alarm_lines: Arc<Mutex<ClientLimiter>>,
+    /// The connections `serve` holds now, in all and for each source.
+    connections: Arc<Mutex<Connections>>,
+}
+
+/// Most connections one source may hold at a time, of the
+/// `proxy.max_connections` the gateway holds in all. Without it one host
+/// takes every place, and it costs that host nothing: a connection that says
+/// nothing keeps its place for `proxy.connection_timeout` seconds and is then
+/// replaced. The same number, for the same reason, as the relay's
+/// `MAX_CONNECTIONS_PER_IP`. Where `proxy.max_connections` is this or less,
+/// this bound never applies.
+pub const MAX_CONNECTIONS_PER_SOURCE: u32 = 32;
+
+/// TCP keepalive on a client's connection: idle 30 s, then a probe every
+/// 10 s, three of them. A session has no end of its own, so a client that is
+/// gone without closing (power, a NAT that dropped the mapping) would keep
+/// its place among `proxy.max_connections` until the gateway restarts. The
+/// relay's values, for the relay's reason.
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(30);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
+const KEEPALIVE_RETRIES: u32 = 3;
+
+/// The connections the gateway holds: how many in all, and how many for each
+/// source.
+#[derive(Default)]
+struct Connections {
+    live: usize,
+    per_source: HashMap<IpAddr, u32>,
+}
+
+/// One place among the gateway's connections. Dropping it gives the place
+/// back, so the count is right whichever way the connection's task ends.
+struct Place {
+    connections: Arc<Mutex<Connections>>,
+    source: IpAddr,
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut c = self.connections.lock().unwrap_or_else(|e| e.into_inner());
+        c.live = c.live.saturating_sub(1);
+        if let Some(n) = c.per_source.get_mut(&self.source) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                c.per_source.remove(&self.source);
+            }
+        }
+    }
+}
+
+/// Why a connection found no place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NoPlace {
+    /// The gateway holds `proxy.max_connections` connections.
+    Full,
+    /// This source holds `MAX_CONNECTIONS_PER_SOURCE` of them.
+    SourceFull,
+}
+
+/// What counts as one source: an IPv4 address (also when it arrives as an
+/// IPv4-mapped IPv6 address on a dual-stack socket), or an IPv6 /64, since a
+/// single host usually has a whole /64 to connect from.
+fn source_of(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => {
+            let mut bytes = v6.octets();
+            bytes[8..].fill(0);
+            IpAddr::from(bytes)
+        }
+        v4 => v4,
+    }
+}
+
+impl Connections {
+    /// Take a place for a connection from `ip`, if there is one.
+    fn take(
+        connections: &Arc<Mutex<Self>>,
+        ip: IpAddr,
+        max_connections: usize,
+    ) -> std::result::Result<Place, NoPlace> {
+        let source = source_of(ip);
+        let mut c = connections.lock().unwrap_or_else(|e| e.into_inner());
+        if c.live >= max_connections {
+            return Err(NoPlace::Full);
+        }
+        // Looked up before anything is inserted: a refused source leaves no
+        // entry behind.
+        if c.per_source.get(&source).copied().unwrap_or(0) >= MAX_CONNECTIONS_PER_SOURCE {
+            return Err(NoPlace::SourceFull);
+        }
+        c.live += 1;
+        *c.per_source.entry(source).or_insert(0) += 1;
+        Ok(Place {
+            connections: Arc::clone(connections),
+            source,
+        })
+    }
 }
 
 /// Why the gateway could not draw a QKD key, as far as the key manager says.
@@ -790,6 +889,7 @@ impl ProxyServer {
             replay_guard,
             limits,
             alarm_lines,
+            connections: Arc::new(Mutex::new(Connections::default())),
         })
     }
 
@@ -831,12 +931,67 @@ impl ProxyServer {
         }
     }
 
+    /// Accept connections on `listener` for as long as the process runs,
+    /// each on a task of its own, and hold no more of them than
+    /// `proxy.max_connections`, and no more for one source than
+    /// `MAX_CONNECTIONS_PER_SOURCE`. A connection over either bound, or from
+    /// outside `proxy.allowed_sources`, is closed at once: nothing is read
+    /// from it and nothing is sent.
+    ///
+    /// Up to 3.1.0 the binary accepted without any bound: `max_connections`
+    /// was read from the configuration and never used.
+    pub async fn serve(&self, listener: TcpListener) -> Result<()> {
+        let max_connections = self.config.proxy.max_connections;
+        loop {
+            let (stream, addr) = match listener.accept().await {
+                Ok(v) => v,
+                Err(e) => {
+                    error!("Accept error: {}", e);
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+            };
+            if !self.config.is_allowed_source(&addr) {
+                warn!("Rejected connection from unauthorized address: {}", addr);
+                continue;
+            }
+            let place = match Connections::take(&self.connections, addr.ip(), max_connections) {
+                Ok(place) => place,
+                Err(NoPlace::Full) => {
+                    warn!(
+                        "Holding {} connections (proxy.max_connections): closing the one from {}",
+                        max_connections, addr
+                    );
+                    continue;
+                }
+                Err(NoPlace::SourceFull) => {
+                    warn!(
+                        "{} holds {} connections, the most for one source: closing the one from {}",
+                        addr.ip(),
+                        MAX_CONNECTIONS_PER_SOURCE,
+                        addr
+                    );
+                    continue;
+                }
+            };
+            info!("New connection from {}", addr);
+            let proxy = self.clone();
+            tokio::spawn(async move {
+                let _place = place;
+                if let Err(e) = proxy.handle_connection(stream, addr).await {
+                    error!("Connection error from {}: {}", addr, e);
+                }
+            });
+        }
+    }
+
     pub async fn handle_connection(
         &self,
         mut stream: TcpStream,
         peer_addr: SocketAddr,
     ) -> Result<()> {
         disable_nagle(&stream, &peer_addr);
+        enable_keepalive(&stream, &peer_addr);
         audit::log_connection(&peer_addr);
         let timeout = tokio::time::Duration::from_secs(self.config.proxy.connection_timeout);
         let established =
@@ -1346,11 +1501,56 @@ fn disable_nagle(stream: &TcpStream, peer: &SocketAddr) {
     }
 }
 
+fn enable_keepalive(stream: &TcpStream, peer: &SocketAddr) {
+    let keepalive = TcpKeepalive::new()
+        .with_time(KEEPALIVE_IDLE)
+        .with_interval(KEEPALIVE_INTERVAL)
+        .with_retries(KEEPALIVE_RETRIES);
+    if let Err(e) = SockRef::from(stream).set_tcp_keepalive(&keepalive) {
+        warn!("could not enable TCP keepalive on the connection from {peer}: {e}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::crypto::EphemeralKemKey;
-    use std::time::Duration;
+
+    #[test]
+    fn places_are_bounded_in_all_and_for_each_source_and_are_given_back() {
+        let connections = Arc::new(Mutex::new(Connections::default()));
+        let a: IpAddr = "192.0.2.1".parse().unwrap();
+        let b: IpAddr = "192.0.2.2".parse().unwrap();
+        let take = |ip, max| Connections::take(&connections, ip, max);
+
+        // In all.
+        let first = take(a, 2).unwrap();
+        let second = take(b, 2).unwrap();
+        assert_eq!(take(b, 2).err(), Some(NoPlace::Full));
+        drop(first);
+        let third = take(b, 2).unwrap();
+        drop((second, third));
+        assert!(connections.lock().unwrap().per_source.is_empty());
+
+        // For one source: the same address as IPv4 and as IPv4-mapped IPv6,
+        // and one IPv6 /64, each count as one.
+        let mapped: IpAddr = "::ffff:192.0.2.1".parse().unwrap();
+        let mut held: Vec<Place> = (0..MAX_CONNECTIONS_PER_SOURCE / 2)
+            .flat_map(|_| [take(a, 1000).unwrap(), take(mapped, 1000).unwrap()])
+            .collect();
+        assert_eq!(take(a, 1000).err(), Some(NoPlace::SourceFull));
+        assert_eq!(take(mapped, 1000).err(), Some(NoPlace::SourceFull));
+        held.push(take(b, 1000).unwrap());
+        let v6 = |host: u16| -> IpAddr { format!("2001:db8:0:1::{host:x}").parse().unwrap() };
+        held.extend((0..MAX_CONNECTIONS_PER_SOURCE).map(|i| take(v6(i as u16 + 1), 1000).unwrap()));
+        assert_eq!(take(v6(0x999), 1000).err(), Some(NoPlace::SourceFull));
+        held.push(take("2001:db8:0:2::1".parse().unwrap(), 1000).unwrap());
+        // A refused source leaves nothing behind.
+        assert_eq!(connections.lock().unwrap().per_source.len(), 4);
+        drop(held);
+        let c = connections.lock().unwrap();
+        assert_eq!((c.live, c.per_source.len()), (0, 0));
+    }
 
     async fn loopback_pair() -> (TcpStream, TcpStream) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -101,27 +101,9 @@ async fn main() -> Result<()> {
 
     proxy.check_vendor_api().await?;
 
-    loop {
-        match listener.accept().await {
-            Ok((stream, addr)) => {
-                info!("New connection from {}", addr);
-                if !config.is_allowed_source(&addr) {
-                    warn!("Rejected connection from unauthorized address: {}", addr);
-                    continue;
-                }
-                let proxy = proxy.clone();
-                tokio::spawn(async move {
-                    if let Err(e) = proxy.handle_connection(stream, addr).await {
-                        error!("Connection error from {}: {}", addr, e);
-                    }
-                });
-            }
-            Err(e) => {
-                error!("Accept error: {}", e);
-                tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-            }
-        }
-    }
+    // Holds at most `proxy.max_connections` connections, and bounds what one
+    // source can take of them.
+    proxy.serve(listener).await
 }
 
 /// Start the post-quantum relay in whichever mode the config selects.

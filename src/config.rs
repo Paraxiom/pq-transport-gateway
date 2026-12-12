@@ -23,7 +23,10 @@ pub struct ProxyConfig {
     /// Address to listen on for PQ connections
     pub listen: SocketAddr,
 
-    /// Maximum concurrent connections
+    /// The most connections the gateway holds at a time, handshakes and
+    /// sessions together; one over that is closed as it arrives. One source
+    /// address holds at most `proxy::MAX_CONNECTIONS_PER_SOURCE` (32) of
+    /// them. Default 100.
     #[serde(default = "default_max_connections")]
     pub max_connections: usize,
 
@@ -115,9 +118,16 @@ impl ProxyConfig {
         Ok(())
     }
 
-    /// The two per-client limits must allow something. Zero would refuse
-    /// every client, and it is not a way to say "no limit".
+    /// The two per-client limits and the connection limit must allow
+    /// something. Zero would refuse every client, and it is not a way to say
+    /// "no limit".
     fn validate_client_limits(&self) -> Result<()> {
+        if self.max_connections == 0 {
+            anyhow::bail!(
+                "proxy.max_connections is 0, which refuses every connection. There is no \
+                 value for \"no limit\": use a number above what the clients can need"
+            );
+        }
         for (name, value) in [
             (
                 "proxy.client_handshakes_per_minute",

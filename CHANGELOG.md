@@ -1,5 +1,52 @@
 # Changelog
 
+## Unreleased: fixes from the review of 3.1.0 (2026-12-12)
+
+Same wire versions and relay version as 3.1.0.
+
+### Before upgrading from 3.1.0
+
+1. **`max_connections` under `[proxy]` now counts.** It was read and never
+   used. The default is 100. A gateway whose clients hold more connections
+   than its setting, or more than 32 from one address, needs the setting
+   raised (the 32 is `proxy::MAX_CONNECTIONS_PER_SOURCE`, a constant).
+   `max_connections = 0` is refused at start.
+2. **A key request whose `key_id` is over 128 bytes, or whose `purpose` is
+   over 256 bytes, ends its session.**
+3. **A key on two lines of `authorized_keys` keeps its first line.** The
+   later line is ignored, with a warning.
+4. **A key manager that answers with a redirect is an error.**
+
+### Security fixes
+
+- **The gateway accepted connections without bound.** `proxy.max_connections`
+  was not enforced, so connections that said nothing, renewed every
+  `connection_timeout` seconds, could use up the process's file descriptors.
+  `ProxyServer::serve` now holds at most `max_connections` connections and
+  at most 32 for one source, and client connections get TCP keepalive.
+  `tests/connection_limit.rs`.
+- **One authorized client could fill the hello replay guard**, which then
+  refuses every client: a hello was remembered before it was counted against
+  the client's handshake allowance and before its SAE ID was checked. The
+  guard now holds admitted hellos only. `tests/gateway_session.rs`.
+- **The key manager client followed redirects**, to any address, with the
+  `X-API-Key` header, and took the answer as a QKD key. It no longer does.
+  `tests/kme_redirect.rs`.
+- **The identity file was created with the default mode** and set to 0600
+  afterwards, and a file or link at `<name>.tmp` was written through. It is
+  now created with mode 0600 and `O_EXCL`. `tests/identity_file.rs`.
+- **A key request could write an audit record of a megabyte.** See 2 above.
+- **A key on two lines of `authorized_keys`** got the options (`sae=`,
+  `wire=`) of one line or the other, differently from start to start. See 3
+  above.
+
+### Known and not fixed here
+
+- The relay has no limit on handshakes per client or source: one
+  allow-listed client, or anyone where `relay.allow_any_client` is on, can
+  fill the relay's hello replay guard and stop new tunnels while it keeps
+  sending. `tests/relay_replay_guard.rs` shows it (`--ignored`).
+
 ## 3.1.0 (2026-11-13)
 
 3.1.0 closes what was open on the gateway side of 3.0.0 (advisory of

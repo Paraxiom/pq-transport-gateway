@@ -113,9 +113,14 @@ vendor_cert = "/etc/qkd/vendor-cert.pem"
 
 [security]
 pq_algorithm   = "falcon512"
-sig_algorithm  = "slh-dsa-shake128f"
-authorized_keys = "/etc/pq-qkd-proxy/authorized_keys"
+sig_algorithm  = "sphincsplus"
+authorized_keys   = "/etc/pq-qkd-proxy/authorized_keys"
+proxy_private_key = "/etc/pq-qkd-proxy/proxy.key"
+proxy_certificate = "/etc/pq-qkd-proxy/proxy.crt"
 ```
+
+`example-config.toml` has every setting. One key has one line in
+`authorized_keys`: a second line for the same key is ignored, with a warning.
 
 ## Authorized keys format
 

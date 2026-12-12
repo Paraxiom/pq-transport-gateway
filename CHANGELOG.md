@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased: fixes from the review of 3.1.0 (2026-12-12)
+## 3.1.1 (2026-12-12)
 
 Same wire versions and relay version as 3.1.0.
 

@@ -944,9 +944,17 @@ impl PqKeyExchange {
     /// Save to disk with 0o600 permissions (POSIX). The whole file is
     /// rewritten atomically (`tmp + rename`) so a crash mid-write cannot
     /// leave a torn identity.
+    ///
+    /// The temporary file is created by this call, with its final mode, and
+    /// is never an existing file. Up to 3.1.0 it was written with
+    /// `std::fs::write` and its mode was set afterwards: under the usual
+    /// umask it could be opened by any account between the two steps, and
+    /// what was opened then stays readable; and a file or a link already at
+    /// the temporary name was written through.
     pub fn save<P: AsRef<Path>>(&self, path: P) -> Result<()> {
+        use std::io::Write;
         let path = path.as_ref();
-        let bytes = self.encode()?;
+        let bytes = zeroize::Zeroizing::new(self.encode()?);
         let tmp_path = match path.file_name() {
             Some(name) => {
                 let mut tmp = name.to_os_string();
@@ -958,15 +966,42 @@ impl PqKeyExchange {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&tmp_path, &bytes)?;
+        // What is at the temporary name is the rest of an interrupted save,
+        // or was put there. Either way it goes, and is not followed:
+        // `remove_file` removes a link, not what it points to.
+        match std::fs::remove_file(&tmp_path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(anyhow!(
+                    "cannot remove the old temporary file {}: {e}",
+                    tmp_path.display()
+                ))
+            }
+        }
+        let mut options = std::fs::OpenOptions::new();
+        // `create_new`: the open fails if the name exists again by now, and
+        // never follows a link.
+        options.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = std::fs::metadata(&tmp_path)?.permissions();
-            perms.set_mode(0o600);
-            std::fs::set_permissions(&tmp_path, perms)?;
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
         }
-        std::fs::rename(&tmp_path, path)?;
+        let written = options
+            .open(&tmp_path)
+            .and_then(|mut file| {
+                file.write_all(&bytes)?;
+                file.sync_all()
+            })
+            .and_then(|()| std::fs::rename(&tmp_path, path));
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(anyhow!(
+                "cannot write the identity file {}: {e}",
+                path.display()
+            ));
+        }
         Ok(())
     }
 

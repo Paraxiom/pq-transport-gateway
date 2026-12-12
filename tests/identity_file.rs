@@ -42,6 +42,10 @@ fn the_identity_file_is_private_from_the_moment_it_is_created() {
             );
         }
     }
+    assert!(
+        !dir.join("proxy.key").exists(),
+        "a save that failed left an identity file"
+    );
     std::fs::remove_dir_all(dir).ok();
 }
 
@@ -59,11 +63,16 @@ fn saving_an_identity_does_not_write_through_a_link_at_its_temporary_name() {
         "the secret keys were written through the link, into {}",
         elsewhere.display()
     );
-    if saved.is_ok() {
+    saved.expect("a leftover at the temporary name does not stop a save");
+    {
         let meta = std::fs::symlink_metadata(dir.join("proxy.key")).unwrap();
         assert!(meta.file_type().is_file(), "the identity is not a regular file");
         assert_eq!(meta.permissions().mode() & 0o777, 0o600);
         assert!(PqKeyExchange::load_if_present(dir.join("proxy.key")).unwrap().is_some());
+        assert!(
+            std::fs::symlink_metadata(dir.join("proxy.key.tmp")).is_err(),
+            "the temporary file is gone after a save"
+        );
     }
     std::fs::remove_dir_all(dir).ok();
 }

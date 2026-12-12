@@ -1856,7 +1856,7 @@ dependencies = [
 
 [[package]]
 name = "pq-transport-gateway"
-version = "3.1.1"
+version = "3.1.2"
 dependencies = [
  "aes-gcm",
  "anyhow",

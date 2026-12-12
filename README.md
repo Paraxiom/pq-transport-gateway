@@ -189,9 +189,10 @@ lake build
 
 ## Status
 
-This is `3.1.1`. It corrects seven findings of a review of `3.1.0`, the
-first being that the gateway did not enforce `proxy.max_connections`;
-**`3.1.0` should be upgraded** ("Before upgrading from 3.1.0" in
+This is `3.1.2`: the dependencies of `3.1.1`, brought up to date so that
+`cargo audit` reports no vulnerability. `3.1.1` corrected seven findings of a
+review of `3.1.0`, the first being that the gateway did not enforce
+`proxy.max_connections`; **`3.1.0` should be upgraded** ("Before upgrading from 3.1.0" in
 `CHANGELOG.md`). It speaks the same wire versions as `3.1.0`.
 
 `3.1.0` turned wire `2.1` off by default, bound SAE IDs to client keys and
@@ -212,7 +213,7 @@ Despite the major number, this should still be considered **pre-stable**:
 the major version counts wire breaks, not maturity. Open issues track
 production gaps including mutual auth and DoS hardening, and known limits
 are listed in `docs/THREAT-MODEL.md` (§6). It has not been externally
-audited. Pin exactly (`= "3.1.1"`) if you depend on this for anything
+audited. Pin exactly (`= "3.1.2"`) if you depend on this for anything
 load-bearing.
 
 ## License

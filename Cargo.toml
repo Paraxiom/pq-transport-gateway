@@ -1,6 +1,6 @@
 [package]
 name = "pq-transport-gateway"
-version = "3.1.1"
+version = "3.1.2"
 edition = "2021"
 authors = ["Paraxiom Technologies Inc. <security@paraxiom.org>"]
 description = "Post-quantum secure proxy for QKD infrastructure (ETSI 014). 3.x fixes AES-GCM nonce reuse in 2.0.0 and is wire-incompatible with 2.x; do not use 2.0.0 or 1.0.0."

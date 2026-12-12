@@ -1,5 +1,28 @@
 # Changelog
 
+## 3.1.2 (2026-12-12)
+
+Same wire versions and relay version as 3.1.1. Dependencies only: `cargo audit`
+reported 12 vulnerabilities in the lock file of 3.1.0 and 3.1.1, and reports none
+in this one.
+
+- **The key manager link moves from `reqwest` 0.11 to 0.12**, so from `rustls`
+  0.21 to 0.23 and from `rustls-webpki` 0.101 to 0.103. The TLS crypto provider
+  stays `ring`, as before; no OpenSSL and no `aws-lc` come in. `h2` is no longer
+  built: the link speaks HTTP/1.1.
+- **`paraxiom-pqc` 0.2.1 to 0.3.3**, the supported line. The gateway uses its
+  ML-KEM and signatures; the corrections of 0.3.3 are in parts it does not use.
+- Compatible updates: `serde_json` 1.0.157, `url` 2.5.9, `tokio` 1.54.2,
+  `rustix` 1.1.6, and the yanked `serde` 1.0.229 replaced by 1.0.230.
+
+What still shows in `cargo audit`: four crates marked unmaintained (`bincode`,
+`chrono`, `pin-utils`, and `async-std`, which only the tests use).
+
+Tested: the whole suite; and the key manager client over real TLS against a
+local server, the same four answers as 3.1.1: the key manager's certificate
+given, a key is received; no certificate, or another one, the key is refused
+before any request is sent; `tls_verify = false`, a key is received.
+
 ## 3.1.1 (2026-12-12)
 
 Same wire versions and relay version as 3.1.0.

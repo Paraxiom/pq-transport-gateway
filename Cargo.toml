@@ -26,7 +26,7 @@ path = "src/lib.rs"
 # checks the Falcon degree against the key's label; fuzz/ inherits it through
 # the path dependency and kani/ names the same version. See
 # docs/THREAT-MODEL.md (A10).
-paraxiom-pqc = "0.2.1"
+paraxiom-pqc = "0.3.3"
 
 # Transitive versions are resolved from the vendored ml-dsa/slh-dsa forks.
 
@@ -44,7 +44,7 @@ tokio = { version = "1.0", features = ["full"] }
 socket2 = "0.6"
 
 # Networking  
-reqwest = { version = "0.11", default-features = false, features = ["rustls-tls", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }

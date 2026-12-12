@@ -1589,6 +1589,48 @@ async fn a_client_over_its_handshake_limit_does_not_fill_the_replay_guard() {
     }
 }
 
+/// The same for hellos the gateway refuses without counting them: signed,
+/// fresh, and asking for a QKD key under an SAE ID that is not the client's.
+/// No allowance bounds how many of these a client sends, so they must not be
+/// remembered in the guard either.
+#[tokio::test]
+async fn hellos_refused_for_their_sae_do_not_fill_the_replay_guard() {
+    let noisy = PqKeyExchange::new().unwrap();
+    let other = PqKeyExchange::new().unwrap();
+    let gw = start_serving(
+        noisy.falcon_pk_bytes(),
+        noisy.slh_dsa_pk_bytes(),
+        Policy {
+            key_options: "sae=sae-of-the-noisy-client",
+            second_client: Some((other.falcon_pk_bytes(), other.slh_dsa_pk_bytes())),
+            replay_cache_entries: Some(4),
+            ..Policy::default()
+        },
+        7,
+    )
+    .await;
+
+    for _ in 0..6 {
+        let mut s = TcpStream::connect(gw.addr).await.unwrap();
+        let refused = client_v3_for(&mut s, &noisy, &gw.pin, "3.2", Some(CLIENT_SAE)).await;
+        assert!(refused.is_err(), "the SAE ID is not this client's");
+    }
+
+    let mut s = TcpStream::connect(gw.addr).await.unwrap();
+    let mine = client_v3(&mut s, &other, &gw.pin, "3.2", false).await;
+    drop(s);
+    let outcomes = gw.outcomes.await.unwrap();
+    for i in 0..6 {
+        let why = reason(&outcomes, i);
+        assert!(why.contains("not among the SAE IDs"), "connection {i}: {why}");
+    }
+    assert!(
+        mine.is_ok(),
+        "a client that had made no handshake was refused: {}",
+        reason(&outcomes, 6)
+    );
+}
+
 /// The `key_id` of a key request is the client's own label. The gateway does
 /// not use it, and writes it to the audit log: a request must not be able to
 /// write a line of any size there.

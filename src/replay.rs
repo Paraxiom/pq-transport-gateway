@@ -100,16 +100,40 @@ impl ReplayGuard {
     /// Present an identifier at time `now`. Expired entries are swept first,
     /// so a full cache made of stale entries does not refuse anyone.
     pub fn check_and_insert(&mut self, id: [u8; 32], now: Instant) -> Verdict {
+        match self.check_and_insert_if(id, now, || Ok::<(), std::convert::Infallible>(())) {
+            Ok(verdict) => verdict,
+            Err(never) => match never {},
+        }
+    }
+
+    /// The same, for a caller that has one more condition to put on a fresh
+    /// identifier, and wants it remembered only if that condition holds:
+    /// `admit` is called when `id` is neither a replay nor refused for lack
+    /// of room, and an error from it comes back as it is, with nothing
+    /// remembered.
+    ///
+    /// This is what lets a limit on what one sender is admitted bound what
+    /// that sender can put in the guard as well. A caller that inserted
+    /// first and applied its limit afterwards would let one sender fill the
+    /// guard with hellos that were then refused, and a full guard refuses
+    /// every sender.
+    pub fn check_and_insert_if<E>(
+        &mut self,
+        id: [u8; 32],
+        now: Instant,
+        admit: impl FnOnce() -> Result<(), E>,
+    ) -> Result<Verdict, E> {
         self.sweep(now);
         if self.seen.contains_key(&id) {
-            return Verdict::Replay;
+            return Ok(Verdict::Replay);
         }
         if self.seen.len() >= self.max_entries {
-            return Verdict::Full;
+            return Ok(Verdict::Full);
         }
+        admit()?;
         self.seen.insert(id, now);
         self.order.push_back((id, now));
-        Verdict::Fresh
+        Ok(Verdict::Fresh)
     }
 
     fn sweep(&mut self, now: Instant) {
@@ -138,6 +162,26 @@ impl ReplayGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_identifier_the_caller_does_not_admit_is_not_remembered() {
+        let mut guard = ReplayGuard::for_skew(120, 2);
+        let t0 = Instant::now();
+        // Not admitted: nothing is remembered, and it can be presented again.
+        assert_eq!(guard.check_and_insert_if([1; 32], t0, || Err("no")), Err("no"));
+        assert!(guard.is_empty());
+        assert_eq!(guard.check_and_insert_if([1; 32], t0, || Ok::<(), &str>(())), Ok(Verdict::Fresh));
+        // A replay and a full guard are found before the caller is asked.
+        let asked = std::cell::Cell::new(false);
+        let ask = || {
+            asked.set(true);
+            Ok::<(), &str>(())
+        };
+        assert_eq!(guard.check_and_insert_if([1; 32], t0, ask), Ok(Verdict::Replay));
+        assert_eq!(guard.check_and_insert([2; 32], t0), Verdict::Fresh);
+        assert_eq!(guard.check_and_insert_if([3; 32], t0, ask), Ok(Verdict::Full));
+        assert!(!asked.get());
+    }
 
     fn id(b: u8) -> [u8; 32] {
         [b; 32]

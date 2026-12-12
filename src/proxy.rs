@@ -55,8 +55,10 @@ pub struct ProxyServer {
     host_key: Arc<PqKeyExchange>,
     /// v3 hello replay guard (backlog B8): every admitted `client_random`
     /// inside the freshness window. Shared by all connections; the critical
-    /// section is a hash lookup, and it is taken only after the signature has
-    /// verified, so unauthenticated traffic never touches it.
+    /// section is a hash lookup and the count of one handshake, and it is
+    /// taken only after the signature has verified, so unauthenticated
+    /// traffic never touches it. It holds admitted hellos only, so each
+    /// client's share of it is bounded by its handshake allowance.
     replay_guard: Arc<Mutex<ReplayGuard>>,
     /// Per-client limits on handshakes and on key requests, shared by all
     /// connections: a client does not get a new allowance by reconnecting.
@@ -263,6 +265,12 @@ fn unix_now() -> u64 {
 /// first so only authenticated hellos reach the timestamp and the guard; the
 /// guard lock is held for a hash lookup only. Pure over its inputs so it can be
 /// tested without a socket.
+///
+/// The gateway itself runs the two halves apart, `check_hello_v3` and then
+/// `first_sight` with the client's handshake allowance, and checks the SAE
+/// ID in between: see `handshake_v3`. This one is for the library API and
+/// the tests; the binary never calls it, hence the bin-side allow.
+#[allow(dead_code)]
 pub fn admit_hello_v3(
     hello: &ClientHelloV3,
     now_unix: u64,
@@ -270,6 +278,16 @@ pub fn admit_hello_v3(
     guard: &Mutex<ReplayGuard>,
     now: Instant,
 ) -> Result<()> {
+    check_hello_v3(hello, now_unix, max_skew_secs)?;
+    first_sight(hello, guard, now, || Ok(())).map_err(|e| match e {
+        NotAdmitted::Hello(e) | NotAdmitted::OverLimit(e) => e,
+    })
+}
+
+/// Proof of possession (B6) and freshness (B8) of a v3 hello: its signature
+/// verifies under the key it names, and its signed timestamp is within
+/// `max_skew_secs` of the server clock.
+fn check_hello_v3(hello: &ClientHelloV3, now_unix: u64, max_skew_secs: u64) -> Result<()> {
     if !hello.verify_hello_sig()? {
         return Err(anyhow!(
             "hello signature does not verify under its falcon_vk"
@@ -282,19 +300,53 @@ pub fn admit_hello_v3(
              future-dated, or a replay"
         ));
     }
+    Ok(())
+}
+
+/// Why a hello that passed `check_hello_v3` is not admitted.
+enum NotAdmitted {
+    /// It was admitted before, or the guard has no room.
+    Hello(anyhow::Error),
+    /// The client has had its allowance: what `charge` said.
+    OverLimit(anyhow::Error),
+}
+
+/// First sight (B8) of a hello that passed `check_hello_v3`, and the charge
+/// for it, as one step under the guard's lock: the hello is remembered only
+/// if `charge` accepts it, and `charge` is asked only for a hello that is
+/// neither a replay nor refused for lack of room.
+///
+/// So the guard holds admitted hellos and nothing else, and a client's
+/// allowance of handshakes bounds what that client can put in it. Up to
+/// 3.1.0 the hello was remembered first and charged afterwards: a client
+/// over its allowance, or one sending signed hellos that named an SAE ID it
+/// does not own, was refused every time and filled the guard all the same,
+/// and a full guard refuses every client.
+///
+/// A hello refused by `charge` is therefore not remembered: presented again
+/// inside the window, by the client or by someone who recorded it, it is
+/// judged again, and if admitted then it is charged to the client and
+/// remembered. A hello is still admitted at most once.
+fn first_sight(
+    hello: &ClientHelloV3,
+    guard: &Mutex<ReplayGuard>,
+    now: Instant,
+    charge: impl FnOnce() -> Result<()>,
+) -> std::result::Result<(), NotAdmitted> {
     let mut guard = guard
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    match guard.check_and_insert(hello.client_random, now) {
-        Verdict::Fresh => Ok(()),
-        Verdict::Replay => Err(anyhow!(
+    match guard.check_and_insert_if(hello.client_random, now, charge) {
+        Ok(Verdict::Fresh) => Ok(()),
+        Ok(Verdict::Replay) => Err(NotAdmitted::Hello(anyhow!(
             "replayed ClientHello: this client_random was already admitted inside the window"
-        )),
-        Verdict::Full => Err(anyhow!(
+        ))),
+        Ok(Verdict::Full) => Err(NotAdmitted::Hello(anyhow!(
             "hello replay cache full at {} entries: refusing rather than reopening the replay \
              window; raise proxy.hello_replay_cache_entries",
             guard.len()
-        )),
+        ))),
+        Err(e) => Err(NotAdmitted::OverLimit(e)),
     }
 }
 
@@ -1075,21 +1127,35 @@ impl ProxyServer {
     /// it (wire 2.1, whose hello proves nothing more), and before anything is
     /// signed, encapsulated or asked of the key manager.
     fn charge_handshake(&self, client_key: &AuthorizedKey, peer_addr: &SocketAddr) -> Result<()> {
+        self.count_handshake(client_key)
+            .inspect_err(|e| self.handshake_over_limit(client_key, peer_addr, e))
+    }
+
+    /// The count alone: takes the limiter's lock for a moment, and writes
+    /// nothing anywhere, so it can run under the replay guard's lock.
+    fn count_handshake(&self, client_key: &AuthorizedKey) -> Result<()> {
         charge(
             &self.limits.handshakes,
             &client_key.key_id,
             "handshakes",
             "proxy.client_handshakes_per_minute",
         )
-        .inspect_err(|e| {
-            audit::log_rate_limited(
-                peer_addr,
-                &client_key.key_id,
-                "handshakes",
-                self.config.proxy.client_handshakes_per_minute as usize,
-            );
-            warn!("Rejected client {}: {}", peer_addr, e);
-        })
+    }
+
+    /// Record a handshake refused because the client is over its allowance.
+    fn handshake_over_limit(
+        &self,
+        client_key: &AuthorizedKey,
+        peer_addr: &SocketAddr,
+        e: &anyhow::Error,
+    ) {
+        audit::log_rate_limited(
+            peer_addr,
+            &client_key.key_id,
+            "handshakes",
+            self.config.proxy.client_handshakes_per_minute as usize,
+        );
+        warn!("Rejected client {}: {}", peer_addr, e);
     }
 
     async fn perform_handshake(
@@ -1248,18 +1314,17 @@ impl ProxyServer {
             peer_addr,
         )?;
 
-        // ── Admission: possession (B6), freshness and first sight (B8) ──────
+        // ── Admission: possession (B6) and freshness (B8) ───────────────────
         // After the allow-list, before any QKD allocation or encapsulation.
         // The allow-list proves the hello NAMES an authorized key; the
         // signature proves the sender HOLDS it and bound this kem_ek to it
-        // (Verifpal F1); the signed timestamp plus the replay guard make a
-        // recorded hello worthless, so a copy of one cannot drain QKD keys.
-        if let Err(e) = admit_hello_v3(
+        // (Verifpal F1); the signed timestamp, with the replay guard below,
+        // makes a recorded hello worthless, so a copy of one cannot drain
+        // QKD keys.
+        if let Err(e) = check_hello_v3(
             &client_hello,
             unix_now(),
             self.config.proxy.hello_max_skew_secs,
-            &self.replay_guard,
-            Instant::now(),
         ) {
             audit::log_auth_failure(peer_addr, &e.to_string());
             warn!("Rejected client {}: {}", peer_addr, e);
@@ -1278,11 +1343,27 @@ impl ProxyServer {
             }
         }
 
-        // ── The client's handshake allowance ─────────────────────────────────
-        // Only a hello that passed every check above is counted: it is
-        // signed, fresh and seen for the first time, so nobody else can use
-        // up this client's allowance, with a copy of its hello either.
-        self.charge_handshake(client_key, peer_addr)?;
+        // ── First sight (B8), and the client's handshake allowance ──────────
+        // One step: see `first_sight`. Only a hello that passed every check
+        // above is counted: it is signed, fresh and seen for the first time,
+        // so nobody else can use up this client's allowance, with a copy of
+        // its hello either. And only a hello that is counted is remembered,
+        // so the allowance also bounds the client's share of the replay
+        // guard, which all clients depend on.
+        match first_sight(&client_hello, &self.replay_guard, Instant::now(), || {
+            self.count_handshake(client_key)
+        }) {
+            Ok(()) => {}
+            Err(NotAdmitted::Hello(e)) => {
+                audit::log_auth_failure(peer_addr, &e.to_string());
+                warn!("Rejected client {}: {}", peer_addr, e);
+                return Err(anyhow!("ClientHello refused: {e}"));
+            }
+            Err(NotAdmitted::OverLimit(e)) => {
+                self.handshake_over_limit(client_key, peer_addr, &e);
+                return Err(e);
+            }
+        }
         let client_key_id = client_key.key_id.clone();
 
         // ── QKD negotiation (spec §5) — after authorization, before transcript

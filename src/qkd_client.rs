@@ -234,8 +234,19 @@ impl QkdClient {
         // Setting it to `false` accepts any certificate on the KME link and is
         // meant only for bench KMEs with self-signed certs; prefer giving the
         // KME's certificate through `qkd.vendor_cert` instead.
+        //
+        // No redirects. `qkd.vendor_api` must be a loopback address
+        // (`config::check_vendor_api_is_loopback`), and that rule is worth
+        // nothing if whatever answers there can send the request on: by
+        // default reqwest follows up to ten redirects, to any host, to plain
+        // http as well, and a 307 or 308 takes the request, its `X-API-Key`
+        // header and its body along. The answer from there would then be
+        // taken as a QKD key. An ETSI 014 key manager has no reason to
+        // redirect, so a redirect is an error, like any other status that is
+        // not a success.
         client_builder = client_builder
             .danger_accept_invalid_certs(!config.qkd.tls_verify)
+            .redirect(reqwest::redirect::Policy::none())
             .no_proxy();
 
         let client = client_builder.build()?;

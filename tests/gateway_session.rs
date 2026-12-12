@@ -135,6 +135,8 @@ struct Policy<'a> {
     /// The key manager gives no key under the gateway's default SAE, and
     /// its status reports this many keys in store.
     default_sae_fails_with_count: Option<u32>,
+    /// `proxy.hello_replay_cache_entries`, when not the default.
+    replay_cache_entries: Option<usize>,
 }
 
 /// A gateway ready to accept, and what the tests need to know about it.
@@ -409,6 +411,9 @@ async fn build_gateway(falcon_vk: &[u8], slh_dsa_vk: &[u8], policy: Policy<'_>) 
     }
     if let Some(n) = policy.key_requests_per_minute {
         config.proxy.client_key_requests_per_minute = n;
+    }
+    if let Some(n) = policy.replay_cache_entries {
+        config.proxy.hello_replay_cache_entries = n;
     }
     config.qkd.vendor_api = kme.url("");
     config.qkd.key_timeout = 5;
@@ -1530,5 +1535,97 @@ async fn a_served_session_raises_no_alarm() {
     assert!(
         !mine.iter().any(|e| e["event_type"] == "alarm"),
         "no alarm for a session that was served"
+    );
+}
+
+/// A client that keeps sending hellos over its handshake limit is refused,
+/// and that is all: it must not also use up the hello replay guard, which
+/// all clients share and which refuses everyone once it is full. The guard
+/// here holds 4 hellos; the default holds 131,072 for 242 seconds.
+#[tokio::test]
+async fn a_client_over_its_handshake_limit_does_not_fill_the_replay_guard() {
+    let noisy = PqKeyExchange::new().unwrap();
+    let other = PqKeyExchange::new().unwrap();
+    let gw = start_serving(
+        noisy.falcon_pk_bytes(),
+        noisy.slh_dsa_pk_bytes(),
+        Policy {
+            second_client: Some((other.falcon_pk_bytes(), other.slh_dsa_pk_bytes())),
+            handshakes_per_minute: Some(2),
+            replay_cache_entries: Some(4),
+            ..Policy::default()
+        },
+        7,
+    )
+    .await;
+
+    // Six signed, fresh hellos from one client: two are served, four are over
+    // its limit of two a minute.
+    let mut served = 0;
+    for _ in 0..6 {
+        let mut s = TcpStream::connect(gw.addr).await.unwrap();
+        if client_v3(&mut s, &noisy, &gw.pin, "3.2", false).await.is_ok() {
+            served += 1;
+        }
+    }
+    assert_eq!(served, 2, "the limit is two handshakes a minute");
+
+    // Another client, well within its own limit.
+    let mut s = TcpStream::connect(gw.addr).await.unwrap();
+    let mine = client_v3(&mut s, &other, &gw.pin, "3.2", false).await;
+    drop(s);
+    let outcomes = gw.outcomes.await.unwrap();
+    assert!(
+        mine.is_ok(),
+        "a client that had made no handshake was refused: {}",
+        reason(&outcomes, 6)
+    );
+    for i in 2..6 {
+        let why = reason(&outcomes, i);
+        assert!(
+            why.contains("over its limit of 2 handshakes per minute"),
+            "connection {i}: {why}"
+        );
+    }
+}
+
+/// The `key_id` of a key request is the client's own label. The gateway does
+/// not use it, and writes it to the audit log: a request must not be able to
+/// write a line of any size there.
+#[tokio::test]
+async fn a_key_request_cannot_write_an_audit_line_of_any_size() {
+    let audit = audit_file();
+    let me = PqKeyExchange::new().unwrap();
+    let gw = start_gateway(&me).await;
+    let mut s = TcpStream::connect(gw.addr).await.unwrap();
+    let peer = s.local_addr().unwrap().to_string();
+    let mut session = client_v3(&mut s, &me, &gw.pin, "3.2", false).await.unwrap();
+
+    let request = KeyRequest {
+        key_id: "k".repeat(200_000),
+        size: 32,
+        purpose: String::new(),
+    };
+    let frame = session
+        .sign_and_encrypt(
+            &bincode::serialize(&request).unwrap(),
+            me.falcon_signing_key(),
+        )
+        .unwrap();
+    write_frame(&mut s, &frame).await.unwrap();
+    let _ = read_frame(&mut s).await;
+    drop(s);
+    let _ = gw.outcome.await.unwrap();
+
+    let text = std::fs::read_to_string(audit).unwrap();
+    let longest = text
+        .lines()
+        .filter(|line| line.contains(&peer))
+        .map(str::len)
+        .max()
+        .expect("the connection is in the audit log");
+    assert!(
+        longest < 4096,
+        "one key request wrote an audit line of {longest} bytes"
     );
 }

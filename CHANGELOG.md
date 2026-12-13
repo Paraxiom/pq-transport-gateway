@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.1.3 (unreleased)
+
+Same wire versions and relay version as 3.1.2. One dependency only.
+
+- **`paraxiom-pqc` 0.3.3 to 0.3.4** (with `paraxiom-ml-dsa` 0.1.0-rc.8). The
+  correction of 0.3.4 is in ML-DSA key expansion; the gateway 3.1 makes no ML-DSA
+  call (it signs with Falcon-512 and SPHINCS+), so nothing it does changes. This
+  keeps the gateway on the current release of the library.
+
+`cargo audit`: no vulnerability; the same four crates marked unmaintained as in 3.1.2.
+
 ## 3.1.2 (2026-12-12)
 
 Same wire versions and relay version as 3.1.1. Dependencies only: `cargo audit`

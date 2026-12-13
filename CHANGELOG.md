@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.1.3 (unreleased)
+## 3.1.3 (2026-12-13)
 
 Same wire versions and relay version as 3.1.2. One dependency only.
 

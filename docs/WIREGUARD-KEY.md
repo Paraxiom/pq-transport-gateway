@@ -219,4 +219,3 @@ for whoever writes the command:
   stop renewing because a disk is full.
 - The key is cleared from this program's memory after use. It still passes
   through the relay's memory, a pipe, and the `wg` program.
-- Nothing here has been reviewed by anyone outside.

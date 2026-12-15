@@ -42,8 +42,8 @@
   24 ms (median).
 - **Not done, and not to be claimed.** No run on a real link or behind a
   firewall. No proof of the program. The helper's "failed" message is not
-  in the symbolic models. One peer, one direction. No review by anyone
-  outside. `docs/WIREGUARD-KEY.md` has the setup and the limits.
+  in the symbolic models. One peer, one direction.
+  `docs/WIREGUARD-KEY.md` has the setup and the limits.
 
 ## 3.1.3 (2026-12-13)
 

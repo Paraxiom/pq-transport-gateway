@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### `pqtg-wgkey` on 3.1.3, against OPNsense (2026-12-15)
+
+- **The program carried onto 3.1.3.** The same commit as below, on the
+  published 3.1.3; one conflict, in this file only.
+- **A trial against OPNsense, outside this repository.** OPNsense 26.7, the
+  official image, in a virtual machine on our own computer, as site A; site
+  B a Linux container; the rounds through `relay_wan` of 3.1.3. Site A's
+  helper gave each key to OPNsense's WireGuard over `ssh`, through a key
+  that may run one command only. One run met its 10 expectations of 10,
+  written beforehand: 31 rounds, each applied at both ends; OPNsense's
+  saved configuration held the starting key only. A round took 194 ms
+  (median). Measured: after a real restart of WireGuard on the firewall
+  the tunnel was out 62.4 s with a round every 60 s, 16.0 s with a round
+  every 15 s. A restart asked through OPNsense's interface for programs
+  without naming the instance restarts nothing on 26.7.
+  `docs/WIREGUARD-KEY.md`, "On OPNsense", has the ten expectations.
+- **Not done.** No real link, no firewall between the two relays, no other
+  firewall than that one virtual machine, no deployed relay, one peer. No
+  restart of the firewall itself, no upgrade of OPNsense; the buttons of
+  its web pages were not pressed.
+
 ### `pqtg-wgkey`: the gateway gives WireGuard its preshared key (2026-12-10)
 
 - **What it is.** A program beside the gateway, `pqtg-wgkey` (`src/wgkey.rs`,
@@ -41,8 +62,10 @@
   one run met its 8 expectations of 8, written beforehand. A round took
   24 ms (median).
 - **Not done, and not to be claimed.** No run on a real link or behind a
-  firewall. No proof of the program. The helper's "failed" message is not
-  in the symbolic models. One peer, one direction.
+  firewall (it later ran against OPNsense in a virtual machine, on
+  2026-12-10 and 2026-12-15: see the entry above and
+  `docs/WIREGUARD-KEY.md`). No proof of the program. The helper's "failed"
+  message is not in the symbolic models. One peer, one direction.
   `docs/WIREGUARD-KEY.md` has the setup and the limits.
 
 ## 3.1.3 (2026-12-13)

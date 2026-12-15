@@ -1,6 +1,7 @@
 # The gateway gives WireGuard its preshared key
 
-*Added 2026-12-10, on top of 3.1.0. Not in a release. Implemented in
+*Added 2026-12-10, on top of 3.1.0; this branch carries it on 3.1.3. Not in
+a release. Implemented in
 `src/wgkey.rs`, run by the program `pqtg-wgkey`
 (`src/bin/pqtg-wgkey.rs`). Tests: `src/wgkey.rs`, `tests/wgkey_model.rs`,
 `tests/wgkey_loopback.rs`. Models: `formal/pqwg-*.vp`,
@@ -35,7 +36,8 @@ the helper is a client of the relay like any other.
   carries the data as before; the relay carries one small key a minute.
 - It does not derive the key from anything. The key is 32 bytes from the
   operating system's random source.
-- It is not tried on a real link or behind a firewall. See "Where it has
+- It is not tried on a real link. Against a firewall it has run twice, on
+  one OPNsense in a virtual machine on our own computer. See "Where it has
   run" below.
 - If the relay's ML-KEM exchange were broken, the preshared key would be
   known, and the tunnel would be as strong as WireGuard alone, not weaker:
@@ -43,6 +45,27 @@ the helper is a client of the relay like any other.
 
 ## Where it has run
 
+- **This version on 3.1.3, against OPNsense**, on 2026-12-15: one trial,
+  OPNsense 26.7 (the official image, on FreeBSD 15.1) in a virtual machine
+  on our own computer, as site A, the site that draws the key; site B a
+  Linux container with the kernel's WireGuard. The rounds went through
+  `relay_wan`, the example program of 3.1.3 (`relay-4`). Site A's helper
+  gave each key to OPNsense's WireGuard over `ssh`, through a key that may
+  run one command only. Nothing of the program is installed on the
+  firewall; the trial's own measuring scripts ran on the virtual machine,
+  through its console, not over `ssh`.
+  That run met its 10 expectations of 10, written beforehand (listed in "On
+  OPNsense" below). 31 rounds in all, each applied at both ends with the
+  same tag; OPNsense's saved configuration held the starting key only.
+  Measured, not among the ten: after a real restart of WireGuard on the
+  firewall, the tunnel was out for 62.4 s with a round every 60 s, and for
+  16.0 s with a round every 15 s. A round took 194 ms (median), most of it
+  the `ssh` connection.
+- **The same program on 3.1.0, against OPNsense**, on 2026-12-10: the same
+  setup. The script counted 8 of its 10 expectations. One miss was the
+  script's (it counted a log file twice under two names); the other was
+  the restart: the call it used restarts nothing on 26.7 (see "On
+  OPNsense"). Both were fixed for the trial of 2026-12-15.
 - **This version, through the relay that 3.1.0 ships** (`relay-4`, the
   example program `relay_wan`): its tests, and one trial on 2026-12-10 in two
   Linux containers on one computer, with the kernel's WireGuard. That run met
@@ -59,9 +82,10 @@ the helper is a client of the relay like any other.
   relays differ in what they do when a connection opens.
 - **A prototype in Python**, kept outside this repository, on 2026-12-09,
   beside that later relay: one run against an OPNsense 26.7 in a virtual
-  machine met its 5 expectations of 5. This program has not run on OPNsense.
-- **Not yet:** a real link, a firewall between the two relays, a deployed
-  relay (the gateway with a `[relay]` section), more than one peer.
+  machine met its 5 expectations of 5.
+- **Not yet:** a real link, a firewall between the two relays, a firewall
+  other than that one virtual machine, a deployed relay (the gateway with a
+  `[relay]` section), more than one peer.
 
 ## A round
 
@@ -129,7 +153,10 @@ took the key. The key is never on a command line.
 pqtg-wgkey serve --listen 127.0.0.1:7500 -- ssh firewall wg set wg0 peer <key> preshared-key /dev/stdin
 ```
 
-(An example of the form. That line has not been run.)
+(An example of the form. In the trials on OPNsense the firewall was site A,
+and its helper ran
+`pqtg-wgkey renew --relay 127.0.0.1:7001 --every 60 -- ssh -T -i <key> -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes root@<firewall>`
+(the trial's port and file options left out); see "On OPNsense" below.)
 
 To see that the two ends agree without showing a key:
 
@@ -168,9 +195,46 @@ Never a key.
 
 ## On OPNsense
 
-Not run with this program. What the trial of 2026-12-09 with the prototype
-showed on OPNsense 26.7, what OPNsense's own source says, and what follows
-for whoever writes the command:
+Run with this program twice, on 2026-12-10 (on 3.1.0) and on 2026-12-15
+(on 3.1.3): OPNsense 26.7, the official image, in a virtual machine on our
+own computer, as site A. One virtual machine, one firewall, one peer. The
+"Apply" and the restarts below were asked through OPNsense's interface for
+programs and its console; the buttons of its web pages were not pressed.
+
+The ten expectations of 2026-12-15, written before the run, all met:
+
+1. OPNsense takes the instance and the peer with a starting key; the tunnel
+   comes up; the key in OPNsense's WireGuard, in its saved configuration
+   and at site B have the same tag.
+2. Within 5 s of the start of A's helper a round is applied at both ends,
+   with the same tag, no longer the starting key (0.23 s).
+3. Ten renewals, one a minute: 10 of 10 in step, no "failed" line, at least
+   4 new WireGuard handshakes, no wait over 2.5 s between two ping answers
+   (5 handshakes; longest wait 1.07 s).
+4. After those 11 rounds the saved configuration is unchanged (the same
+   checksums, the same 12 saved copies, one key in all of them, the
+   starting one), and no file on the firewall holds the key its WireGuard
+   holds.
+5. An "Apply" with nothing changed: the last round's key stays, the ends
+   stay in step.
+6. A change of the peer, then "Apply": OPNsense's WireGuard holds the saved
+   key again; the next round puts the ends in step (58.9 s later; the ping
+   did not see it).
+7. WireGuard restarted, the instance named: it holds the saved key; the
+   next round puts the ends in step, and ping is back within 15 s of that
+   round (3.7 s; ping out 62.4 s in all).
+8. A's path to the firewall's `ssh` cut across a round: A fails twice,
+   draws no new key, then applies the same round alone; site B ahead 6.2 s;
+   no wait over 2.5 s.
+9. The limited key, asked to run `id` or to print the configuration: neither
+   is done; an empty input leaves the key unchanged.
+10. At the end, after 31 rounds: one key in all 15 saved copies, the starting
+    one; the key in use is in no file on the firewall and in nothing site B
+    wrote; the same search finds a key planted on purpose.
+
+What those trials and the one of 2026-12-09 with the prototype showed,
+what OPNsense's own source says, and what follows for whoever writes the
+command:
 
 - OPNsense's interface for programs saves the configuration at every change
   and keeps the one before: 22 renewals left 22 preshared keys in its
@@ -178,10 +242,13 @@ for whoever writes the command:
   `ssh` or from a small agent on the firewall), not through the saved
   configuration. A key that stays on a disk can be found after the fact,
   and then the preshared key protects nothing of the traffic it covered
-  (`formal/pqwg-wireguard-psk-psk-later-dh-later.vp`).
+  (`formal/pqwg-wireguard-psk-psk-later-dh-later.vp`). Seen on 2026-12-15:
+  after 31 rounds given at run time, the saved configuration held the
+  starting key only.
 - The saved configuration then holds a starting key only, and OPNsense
   brings that one back at times. Read on 2026-12-10 in the source of 26.7
-  (`wg-service-control.php`), not run: its "configure", the "Apply" of the
+  (`wg-service-control.php`, branch `stable/26.7`), then run: its
+  "configure", the "Apply" of the
   WireGuard page, acts on an instance only when the configuration file it
   generates for it has changed or the interface is gone, and then runs
   `wg syncconf` with that file; its "restart" destroys the interface and
@@ -189,16 +256,31 @@ for whoever writes the command:
   through an "Apply" that changes nothing, and be replaced by the saved one
   when an administrator changes the instance or a peer, or when WireGuard
   or the firewall restarts. The next round, at most one period later, puts
-  the two ends in step again; between the two, the ends differ.
-- One way over `ssh` with nothing installed on the firewall, not run: a key
-  pair for the helper alone, and on the firewall an authorized key line
-  that forces the one command,
-  `command="/usr/bin/wg set wg0 peer <key> preshared-key /dev/stdin",restrict ssh-ed25519 …`.
+  the two ends in step again; between the two, the ends differ. Run on
+  2026-12-15: an "Apply" that changes nothing kept the key; a change of the
+  peer brought the saved key back until the next round, 58.9 s, not seen
+  by the ping; a restart of WireGuard brought the saved key back and the
+  tunnel was out until the next round, 62.4 s with a round every 60 s and
+  16.0 s with a round every 15 s. `--every` sets that price. A restart of
+  the firewall itself was not tried.
+- One way over `ssh` with nothing installed on the firewall, used in both
+  trials: an ed25519 key pair for the helper alone, and in root's
+  "Authorized keys" on the firewall one line that forces the one command,
+  `command="/usr/bin/wg set wg0 peer <the other site's WireGuard public key> preshared-key /dev/stdin",restrict ssh-ed25519 <the helper's public key>`.
+  The firewall needs `ssh` on and root login by key (login by password off,
+  OPNsense's default), and must let the helper's machine reach its `ssh`.
   Whoever holds that private key can set or remove that peer's preshared
   key.
 - A change of a peer through OPNsense's interface for programs that does
   not name the peer's instance detaches the peer (seen: 1 instance, then 0).
-- Two firewalls kept as a pair: not looked at.
+  A restart asked through that interface (`service/restart`) names no
+  instance and, on the installed 26.7, restarts nothing: it answers "OK"
+  and the interface stays (seen on 2026-12-10 and 2026-12-15). The branch
+  `stable/26.7` read beforehand has a different line there. A restart that
+  names the instance (`configctl wireguard restart <uuid>`) does restart
+  it.
+- Two firewalls kept as a pair, an upgrade of OPNsense, a change of the
+  firewall's `ssh` host key: not looked at.
 
 ## Limits
 

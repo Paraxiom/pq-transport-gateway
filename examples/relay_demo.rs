@@ -56,6 +56,11 @@ fn hexdump(label: &str, bytes: &[u8], take: usize) {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // The demonstration signs handshakes, so it refuses to start while a
+    // signing fault record exists where PQTG_FAULT_RECORD says, as the
+    // binary does (SPECS.md section 10). Unset, it changes nothing.
+    pq_qkd_proxy::signing::check_fault_record_at_startup()?;
+
     println!();
     println!("  PQTG post-quantum relay — live demonstration");
     println!("  ============================================");
@@ -116,6 +121,9 @@ async fn main() -> Result<()> {
     println!();
     println!("  2. What crosses the wire");
     let secret = b"VALIDATOR-VOTE-block-1637745-do-not-let-this-be-readable";
+    // Every direction opens with a COMMIT before any data (since relay-6;
+    // the wire speaks relay-7, whose first data record carries two offers).
+    session.send.seal_opening_commit()?;
     let record = session.send.seal(secret)?;
     hexdump("plaintext in", secret, 24);
     hexdump("sealed record out", &record, 24);

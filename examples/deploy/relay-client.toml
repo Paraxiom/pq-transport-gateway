@@ -23,6 +23,14 @@ enabled = true
 mode = "client"
 listen = "127.0.0.1:9444"
 remote = "127.0.0.1:9443"
+# Every COMMIT position (each direction's first record, then one in every
+# 65,536) takes this long at each end, whatever the work there, so its timing
+# does not show the physical key policy, a key's use or ML-KEM use. Default
+# 100 (milliseconds); work that takes longer is logged at WARN as an overrun.
+# At most two COMMIT positions are open at once across all of this relay's
+# connections, so a burst of connections opens about one per window.
+# 0 holds nothing and is for tests only.
+# commit_window_ms = 100
 # The relay server's identity fingerprint, as printed by `pq-qkd-proxy
 # --print-fingerprint` on the server (or `relay_wan server` at startup).
 # Required: without it the client cannot tell the real server from an on-path

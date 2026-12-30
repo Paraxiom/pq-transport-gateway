@@ -40,6 +40,8 @@ audit_log = "{}"
 
     let status = Command::new(env!("CARGO_BIN_EXE_pq-qkd-proxy"))
         .env("PQ_QKD_PROXY_CONFIG", &config_path)
+        // A record path from the shell that runs the tests must not leak in.
+        .env_remove("PQTG_FAULT_RECORD")
         .status()
         .unwrap();
     assert!(

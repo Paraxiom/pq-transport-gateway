@@ -1,0 +1,101 @@
+{
+  "_about": "Generated independently (Python hashlib SHA3-256 + hmac) from docs/KEY-SCHEDULE.md. Byte-pattern inputs are NOT valid keys, only hashed. Rust: tests/kdf_kat.rs.",
+  "inputs": {
+    "install_id": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+    "tunnels": [
+      {
+        "wire4_key_c2s": "17945896a0b79512ae19b332fc50072e2c7a7d2feb1d7c25dc8cfeba6bae8bfa",
+        "transcript": "8bae07c7926a20fb23563d032caed6335358e52ec145ba24d6f7ccea8626c2bb"
+      },
+      {
+        "wire4_key_c2s": "ba36d2f1fc2d8b81cddce877dd5df397a04b7a313cc25a03b4df454b96fe7cb8",
+        "transcript": "b60f6d0953ddff608d7bc79ee66747ad8226d6cde63463538f67acd76434e78f"
+      }
+    ],
+    "hello_2": "a0a1a2a3a4a5a6a7",
+    "answer_2": "b0b1b2b3",
+    "switch_key_c2s": "f18603c391d7de0e09c543f4895fbb8f065bc1df0bc0a5fc9373683d6a7b8dbf",
+    "switch_key_s2c": "e83168a9d8736b92e42f75e27366496dfa04c112fe3d4c048def4fc55df5f3f4",
+    "switch_transcript": "3e9480f9f1995569aacfb7506a9a7025fd684251f9fa6d758b016f61abda2630",
+    "tunnel_key_before": "be455cd9a58b4a9a9136a9b6d600bdacdf2c7d0d57505aba466200f6f8ab4609"
+  },
+  "expected": {
+    "switching_tunnel_target": "ba4b0eefd4b64bba57c08b7af7a42032ce2de67589646b8d7a9c243452d5e6d6",
+    "tunnels": [
+      {
+        "binding": "7fb2c823b4f64d255331e71c4362e8bd35782be5e5af3271ec029842ad1113da",
+        "switch_target": "3b5a40f61d3bbb85806bd8f9b150d23f644e296a580528a8746e89eb3cfa756e"
+      },
+      {
+        "binding": "e107b0596cbd2b7f5b4a63a9faf638fb603d89c2f17a25d9518318f98a3e9b2e",
+        "switch_target": "d442b01edd2236e52684ff8cbd8763615873785ec2e768a65174897331a4c493"
+      }
+    ],
+    "messages": {
+      "ask_1_std5": "01000000011002",
+      "ask_7_hash5f": "01000000071203",
+      "hello_2": "0200000002a0a1a2a3a4a5a6a7",
+      "answer_2": "0300000002b0b1b2b3",
+      "cannot_16909060_too_late": "040102030406",
+      "cannot_1_no_key": "040000000102",
+      "done_3": "0500000003"
+    },
+    "taken_c2s": "f4793f88ea840ea9f98e6cc541b5b44680a68b852a2e74168bab58e856578379",
+    "taken_s2c": "643c0b7a8fd385fd89064dd080e4b2616cc3688fd10b362ab3c8add5b484fa9b",
+    "steps": [
+      {
+        "what": "the secret of the switch alone, client to server",
+        "next_epoch": 2,
+        "fresh": "",
+        "physical": "",
+        "direction": "c2s",
+        "key_after": "c64c29d0fbaf0b4f961a2a1c822815cd5dd180289baab87b189a3900cd1b0d0b",
+        "step_of_section_6": "7c41a470c402c1a754f60f25be485a6de549eec30b80633c035dbde46d1fe205"
+      },
+      {
+        "what": "the secret of the switch alone, server to client",
+        "next_epoch": 2,
+        "fresh": "",
+        "physical": "",
+        "direction": "s2c",
+        "key_after": "993c84a732f4a2194b812cbb846b7c634020a4f01684259b36bff6a27eda48e8",
+        "step_of_section_6": "7c41a470c402c1a754f60f25be485a6de549eec30b80633c035dbde46d1fe205"
+      },
+      {
+        "what": "with fresh ML-KEM material",
+        "next_epoch": 7,
+        "fresh": "415dfd667cffd50dc30f12401ca7e373972478069c124e7255f41020ff47c57a",
+        "physical": "",
+        "direction": "c2s",
+        "key_after": "921987899140149e39bb7572dca260e8a6c6d829a71e2b6a33039be4c8db8e74",
+        "step_of_section_6": "1b2951a7ac4c6cf4141b474469ce44e425c81f63e2b8c214a57ff1c63289341b"
+      },
+      {
+        "what": "with a physical key",
+        "next_epoch": 7,
+        "fresh": "",
+        "physical": "676bbac6b0a1e882a4c64363850b3d808c4d4332f89346077f3384f104160eb8",
+        "direction": "c2s",
+        "key_after": "84232c4633ecf1cabec910f8bc23d741cb97c7c1e2d1e4d4ca54efadb276694c",
+        "step_of_section_6": "f0627ef38cf22f3ff1a1bfdf432e8ea46b2a6a9cf94b8f4ad38e629ec8663938"
+      },
+      {
+        "what": "with both",
+        "next_epoch": 65537,
+        "fresh": "415dfd667cffd50dc30f12401ca7e373972478069c124e7255f41020ff47c57a",
+        "physical": "676bbac6b0a1e882a4c64363850b3d808c4d4332f89346077f3384f104160eb8",
+        "direction": "s2c",
+        "key_after": "96ecc5ccf7b30f6b8d81d2b69f577b9db667bd895283c30514be9faa9c60b472",
+        "step_of_section_6": "59e0bed436fae43cdf398a499fae8b1dc8573c9a62994fdf298c9f5be6fcd0f3"
+      }
+    ]
+  },
+  "rules": {
+    "switching_tunnel_target": "SHA3(D[relay/v9/target]||len||install_id): what the hello of wire 4.0 names as its target when it opens a tunnel whose client answers asks to switch suite inside it",
+    "binding": "HMAC(K_c2s, D[relay/v9/switch/binding]||len||transcript), K_c2s the client-to-server key and transcript the transcript of the handshake that opened the tunnel",
+    "switch_target": "SHA3(D[relay/v9/switch/target]||len||install_id||len||binding): what the hello of a switch inside that tunnel names as its target",
+    "messages": "kind (1 byte: 01 ask, 02 hello, 03 answer, 04 cannot, 05 done) || number of the ask (4 bytes, big-endian) || suite identifier (2 bytes), or a hello or an answer of wire 4.0, or a reason (1 byte), or nothing; the hello and the answer here are byte patterns",
+    "taken": "taken_dir = HMAC(k_dir, D[relay/v9/switch/key/dir]||len||transcript), k_dir the key of that direction and transcript the transcript of the handshake run inside the tunnel",
+    "steps": "key_after = HMAC(tunnel_key_before, D[relay/v9/switch/ratchet]||len||next_epoch(4, big-endian)||len||fresh||len||physical||len||taken_dir); step_of_section_6 is the ordinary step from the same key, epoch, fresh and physical, which it never equals"
+  }
+}

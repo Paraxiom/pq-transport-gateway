@@ -1,0 +1,739 @@
+{
+  "_about": "Generated independently (Python hashlib SHA3-256 + hmac) from docs/KEY-SCHEDULE.md, section 14. Keys, key shares, ciphertexts and signatures are byte patterns, pattern(len, a, b)[i] = (i*a + b) mod 256: not keys, not signatures, only laid out and hashed. Rust: tests/wire4_kat.rs.",
+  "rules": {
+    "prefix": "8 bytes 03 00 00 00 00 00 00 00, then '4.0': what a gateway of today reads as the version string",
+    "var16(x)": "be16(length of x) || x",
+    "client_hello_unsigned": "prefix || client_random(32) || be64(timestamp) || target(32) || count(1) || be16(suite) each || count(1) || (be16(kem) || var16(key share)) each || be16(client_sig_alg) || var16(client_vk) || be32(requested_key_size) || var16(client_sae_id) || qkd_capable(1: 0x00 or 0x01)",
+    "client_hello": "client_hello_unsigned || var16(hello_sig)",
+    "hello_digest": "H(D[gateway/v4/client-hello], client_hello_unsigned)",
+    "signed_bytes(alg, domain, m)": "'pqtg-sig-v4' || be16(alg) || length of domain (1) || domain || be64(length of m) || m",
+    "hello_signed_bytes": "signed_bytes(client_sig_alg, 'gateway/v4/client-hello', hello_digest)",
+    "server_hello_unsigned": "prefix || server_random(32) || be16(chosen_suite) || var16(server_vk) || var16(kem_ciphertext) || key_mode(1: 0x00 PqcOnly, 0x01 Hybrid) || var16(qkd_key_id) || var16(master_sae_id) || be32(qkd_key_len) || be64(policy_serial)",
+    "server_hello": "server_hello_unsigned || var16(transcript_sig)",
+    "transcript": "H(D[gateway/v4/transcript], hello_digest, hello_sig, server_hello_unsigned)",
+    "transcript_signed_bytes": "signed_bytes(the suite's signature algorithm, 'gateway/v4/server-transcript', transcript)",
+    "salt": "H(D[gateway/v4/salt], transcript)",
+    "K": "HMAC-SHA3-256(key = salt, message = kem_ss || qkd_key), qkd_key empty in PqcOnly",
+    "B(i)": "HMAC-SHA3-256(K, be32(i) || D[gateway/v4/keys] || 0x00 || transcript || be32(512))",
+    "k_c2s": "B(1)",
+    "k_s2c": "B(2)",
+    "client_hello_start": "the hello up to the count of key shares, included"
+  },
+  "signature_algorithms": {
+    "0x0212": [
+      "ML-DSA-87",
+      2592,
+      4627
+    ],
+    "0x0211": [
+      "ML-DSA-65",
+      1952,
+      3309
+    ],
+    "0x0205": [
+      "Falcon-512",
+      897,
+      809
+    ],
+    "0x0204": [
+      "SLH-DSA-SHAKE-256s",
+      64,
+      29792
+    ],
+    "0x0203": [
+      "SLH-DSA-SHAKE-128f",
+      32,
+      17088
+    ],
+    "0x0206": [
+      "SLH-DSA-SHAKE-256f",
+      64,
+      49856
+    ]
+  },
+  "kem_algorithms": {
+    "0x0112": [
+      "ML-KEM-1024",
+      1568,
+      1568
+    ],
+    "0x0111": [
+      "ML-KEM-768",
+      1184,
+      1088
+    ]
+  },
+  "suites": {
+    "0x1002": [
+      "std-5",
+      "0x0112",
+      "0x0212"
+    ],
+    "0x1001": [
+      "std-3",
+      "0x0111",
+      "0x0211"
+    ],
+    "0x1101": [
+      "compact",
+      "0x0111",
+      "0x0205"
+    ],
+    "0x1202": [
+      "hash-5",
+      "0x0112",
+      "0x0204"
+    ],
+    "0x1201": [
+      "hash-1",
+      "0x0111",
+      "0x0203"
+    ],
+    "0x1203": [
+      "hash-5f",
+      "0x0112",
+      "0x0206"
+    ]
+  },
+  "handshakes": [
+    {
+      "what": "std-5, the default suite, with a QKD key",
+      "client_random": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+      "timestamp": 1795000001,
+      "target": "65686b6e7174777a7d808386898c8f9295989b9ea1a4a7aaadb0b3b6b9bcbfc2",
+      "offer": [
+        4098
+      ],
+      "share_patterns": [
+        [
+          274,
+          [
+            1568,
+            7,
+            4
+          ]
+        ]
+      ],
+      "client_sig_alg": 530,
+      "client_vk_pattern": [
+        2592,
+        13,
+        6
+      ],
+      "requested_key_size": 32,
+      "client_sae_id": "sae-client-1",
+      "qkd_capable": true,
+      "hello_sig_pattern": [
+        4627,
+        17,
+        8
+      ],
+      "server_random": "c9ced3d8dde2e7ecf1f6fb00050a0f14191e23282d32373c41464b50555a5f64",
+      "chosen_suite": 4098,
+      "server_vk_pattern": [
+        2592,
+        19,
+        10
+      ],
+      "kem_ct_pattern": [
+        1568,
+        23,
+        12
+      ],
+      "hybrid": true,
+      "qkd_key_id": "8f4b2c1e-0000-4000-8000-000000000001",
+      "master_sae_id": "sae-gateway-1",
+      "qkd_key_len": 32,
+      "policy_serial": 1,
+      "transcript_sig_pattern": [
+        4627,
+        29,
+        14
+      ],
+      "kem_ss": "3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8e70625446382a1c0dffe",
+      "qkd_key": "29343f4a55606b76818c97a2adb8c3ced9e4effa05101b26313c47525d68737e",
+      "client_hello_len": 8903,
+      "client_hello_start": "0300000000000000342e300102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20000000006afd86c165686b6e7174777a7d808386898c8f9295989b9ea1a4a7aaadb0b3b6b9bcbfc201100201",
+      "client_hello_sha3_256": "cecbdec5dfac7897585f7e481dc005fdb32e5ae2b229d8b43ced018440c8fefb",
+      "hello_digest": "fbe54e8fc16439d6498c93fc1f27478992a45c401616ef767267a4134718a85b",
+      "hello_signed_bytes": "707174672d7369672d7634021217676174657761792f76342f636c69656e742d68656c6c6f0000000000000020fbe54e8fc16439d6498c93fc1f27478992a45c401616ef767267a4134718a85b",
+      "server_hello_len": 8904,
+      "server_hello_sha3_256": "ca38778326b31d8b9154adcb93ddd01c1d2f3fc2c0643c75f277b1e2cf5d0cb3",
+      "transcript": "72622ee623493518d52c74c960d32f3e5b69fb103e2ca8ff5c068f785f1d733f",
+      "transcript_signed_bytes": "707174672d7369672d763402121c676174657761792f76342f7365727665722d7472616e736372697074000000000000002072622ee623493518d52c74c960d32f3e5b69fb103e2ca8ff5c068f785f1d733f",
+      "salt": "25a9909300b560eafdd1aa3d130e3622f91273d9fa55a35093c81f1524d578c4",
+      "k_c2s": "153362f7b093a5531092802bc5c459daeffd819ea66c902f5a745ee5dc4b1152",
+      "k_s2c": "31080e9cb89a3fd9f64fa2712a4c42ed8a1d46c1bb0a58b4f59963cece3df080"
+    },
+    {
+      "what": "std-5 with no QKD key",
+      "client_random": "02030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021",
+      "timestamp": 1795000002,
+      "target": "66696c6f7275787b7e8184878a8d909396999c9fa2a5a8abaeb1b4b7babdc0c3",
+      "offer": [
+        4098
+      ],
+      "share_patterns": [
+        [
+          274,
+          [
+            1568,
+            7,
+            5
+          ]
+        ]
+      ],
+      "client_sig_alg": 530,
+      "client_vk_pattern": [
+        2592,
+        13,
+        7
+      ],
+      "requested_key_size": 32,
+      "client_sae_id": "",
+      "qkd_capable": false,
+      "hello_sig_pattern": [
+        4627,
+        17,
+        9
+      ],
+      "server_random": "cacfd4d9dee3e8edf2f7fc01060b10151a1f24292e33383d42474c51565b6065",
+      "chosen_suite": 4098,
+      "server_vk_pattern": [
+        2592,
+        19,
+        11
+      ],
+      "kem_ct_pattern": [
+        1568,
+        23,
+        13
+      ],
+      "hybrid": false,
+      "qkd_key_id": "",
+      "master_sae_id": "sae-gateway-1",
+      "qkd_key_len": 0,
+      "policy_serial": 2,
+      "transcript_sig_pattern": [
+        4627,
+        29,
+        15
+      ],
+      "kem_ss": "3e5d7c9bbad9f81736557493b2d1f00f2e4d6c8baac9e80726456483a2c1e0ff",
+      "qkd_key": "",
+      "client_hello_len": 8891,
+      "client_hello_start": "0300000000000000342e3002030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021000000006afd86c266696c6f7275787b7e8184878a8d909396999c9fa2a5a8abaeb1b4b7babdc0c301100201",
+      "client_hello_sha3_256": "15b246a0575772e97f9e9539c6addc32b810d993ea5efdddd2358ad57d1780ee",
+      "hello_digest": "853e76177548dcea83271f9dddefdac9facdd014042860d7d08cdba2c1628c82",
+      "hello_signed_bytes": "707174672d7369672d7634021217676174657761792f76342f636c69656e742d68656c6c6f0000000000000020853e76177548dcea83271f9dddefdac9facdd014042860d7d08cdba2c1628c82",
+      "server_hello_len": 8868,
+      "server_hello_sha3_256": "e84305c9a025697c211ee4136d7ecbe548cc8232eb68b229ba059d6101160f53",
+      "transcript": "2ce372f505381b744d1f06da7a0e6d924f4ed05029b3f9b282aa90ce3672728c",
+      "transcript_signed_bytes": "707174672d7369672d763402121c676174657761792f76342f7365727665722d7472616e73637269707400000000000000202ce372f505381b744d1f06da7a0e6d924f4ed05029b3f9b282aa90ce3672728c",
+      "salt": "c5785075f60d885080ab8e4f02be17a4aca0dfeb7c0faa0b7b431d2fccb5e73d",
+      "k_c2s": "0b0f741994c3086ed4bf88be4b1db19863911ff3b57df32ac26f6d5a29f62317",
+      "k_s2c": "1e70cfca7953cf0b2d7e52e2526b8f57c1ed9c104df53c9988ed90ad50084a1b"
+    },
+    {
+      "what": "std-3 with a QKD key",
+      "client_random": "030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122",
+      "timestamp": 1795000003,
+      "target": "676a6d707376797c7f8285888b8e9194979a9da0a3a6a9acafb2b5b8bbbec1c4",
+      "offer": [
+        4097
+      ],
+      "share_patterns": [
+        [
+          273,
+          [
+            1184,
+            7,
+            6
+          ]
+        ]
+      ],
+      "client_sig_alg": 529,
+      "client_vk_pattern": [
+        1952,
+        13,
+        8
+      ],
+      "requested_key_size": 32,
+      "client_sae_id": "sae-client-3",
+      "qkd_capable": true,
+      "hello_sig_pattern": [
+        3309,
+        17,
+        10
+      ],
+      "server_random": "cbd0d5dadfe4e9eef3f8fd02070c11161b20252a2f34393e43484d52575c6166",
+      "chosen_suite": 4097,
+      "server_vk_pattern": [
+        1952,
+        19,
+        12
+      ],
+      "kem_ct_pattern": [
+        1088,
+        23,
+        14
+      ],
+      "hybrid": true,
+      "qkd_key_id": "8f4b2c1e-0000-4000-8000-000000000003",
+      "master_sae_id": "sae-gateway-1",
+      "qkd_key_len": 32,
+      "policy_serial": 3,
+      "transcript_sig_pattern": [
+        3309,
+        29,
+        16
+      ],
+      "kem_ss": "3f5e7d9cbbdaf91837567594b3d2f1102f4e6d8cabcae90827466584a3c2e100",
+      "qkd_key": "2b36414c57626d78838e99a4afbac5d0dbe6f1fc07121d28333e49545f6a7580",
+      "client_hello_len": 6561,
+      "client_hello_start": "0300000000000000342e30030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122000000006afd86c3676a6d707376797c7f8285888b8e9194979a9da0a3a6a9acafb2b5b8bbbec1c401100101",
+      "client_hello_sha3_256": "436976f2fd862b9688174bd8d76bdc1689e8f15a05c3dfca53e4fb1df34abaf3",
+      "hello_digest": "69a714633685e912ba88dba169100a06c4f7a2f25f48d58a7f65c343f5332b36",
+      "hello_signed_bytes": "707174672d7369672d7634021117676174657761792f76342f636c69656e742d68656c6c6f000000000000002069a714633685e912ba88dba169100a06c4f7a2f25f48d58a7f65c343f5332b36",
+      "server_hello_len": 6466,
+      "server_hello_sha3_256": "3ee3cbee0530b20aa514cb388b469051bb22ed302c0092f3c5277eef8433ff0e",
+      "transcript": "c52f22dc5cd08cb42d31fea1e52d40dc9e58aa58a5c02656e2f9cb28c342c298",
+      "transcript_signed_bytes": "707174672d7369672d763402111c676174657761792f76342f7365727665722d7472616e7363726970740000000000000020c52f22dc5cd08cb42d31fea1e52d40dc9e58aa58a5c02656e2f9cb28c342c298",
+      "salt": "85d493135816a338db6f7ef3c9197b5760a96307535046ba202fc36c6e461680",
+      "k_c2s": "6770637fcc41d685a6fc9ec9c803a610ddcb724963b8c7033d5126a624333d31",
+      "k_s2c": "52c011af710d54d0855f8d430b390b2dd2535f18d0ae196cf07be9120b796d16"
+    },
+    {
+      "what": "compact with a QKD key",
+      "client_random": "0405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20212223",
+      "timestamp": 1795000004,
+      "target": "686b6e7174777a7d808386898c8f9295989b9ea1a4a7aaadb0b3b6b9bcbfc2c5",
+      "offer": [
+        4353
+      ],
+      "share_patterns": [
+        [
+          273,
+          [
+            1184,
+            7,
+            7
+          ]
+        ]
+      ],
+      "client_sig_alg": 517,
+      "client_vk_pattern": [
+        897,
+        13,
+        9
+      ],
+      "requested_key_size": 32,
+      "client_sae_id": "sae-client-4",
+      "qkd_capable": true,
+      "hello_sig_pattern": [
+        809,
+        17,
+        11
+      ],
+      "server_random": "ccd1d6dbe0e5eaeff4f9fe03080d12171c21262b30353a3f44494e53585d6267",
+      "chosen_suite": 4353,
+      "server_vk_pattern": [
+        897,
+        19,
+        13
+      ],
+      "kem_ct_pattern": [
+        1088,
+        23,
+        15
+      ],
+      "hybrid": true,
+      "qkd_key_id": "8f4b2c1e-0000-4000-8000-000000000004",
+      "master_sae_id": "sae-gateway-1",
+      "qkd_key_len": 32,
+      "policy_serial": 4,
+      "transcript_sig_pattern": [
+        809,
+        29,
+        17
+      ],
+      "kem_ss": "405f7e9dbcdbfa1938577695b4d3f211304f6e8daccbea0928476685a4c3e201",
+      "qkd_key": "2c37424d58636e79848f9aa5b0bbc6d1dce7f2fd08131e29343f4a55606b7681",
+      "client_hello_len": 3006,
+      "client_hello_start": "0300000000000000342e300405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20212223000000006afd86c4686b6e7174777a7d808386898c8f9295989b9ea1a4a7aaadb0b3b6b9bcbfc2c501110101",
+      "client_hello_sha3_256": "cdbd24f6fe961f254dbb3e8f69225d748d3e2c1f0c4ef7321f8f971498914720",
+      "hello_digest": "af1b2ea521657abb01bd8d15c99a4d3d0c1d9456c1dc89c2defb3f93cb5aa890",
+      "hello_signed_bytes": "707174672d7369672d7634020517676174657761792f76342f636c69656e742d68656c6c6f0000000000000020af1b2ea521657abb01bd8d15c99a4d3d0c1d9456c1dc89c2defb3f93cb5aa890",
+      "server_hello_len": 2911,
+      "server_hello_sha3_256": "f5b293a14530847ac6df0d22b150c2169f7658f255fd7ca43c6cbae9bbbda571",
+      "transcript": "219f7ecf7f4b730df852bf52dc92bc016debb026faa01ce9a2a22fa80ccf3586",
+      "transcript_signed_bytes": "707174672d7369672d763402051c676174657761792f76342f7365727665722d7472616e7363726970740000000000000020219f7ecf7f4b730df852bf52dc92bc016debb026faa01ce9a2a22fa80ccf3586",
+      "salt": "e7be84bb6019ac37721b6763f7412ebac4849b086c2cc732d52288424e02f547",
+      "k_c2s": "262f7cbfe27b7698e17d2c52a061b92cf39bac2fca5707c9ef2bee2b967e8d2e",
+      "k_s2c": "15a346764cdb16f76a2da1a01c469f86fbb331085f1d0d94930820de44b5257b"
+    },
+    {
+      "what": "compact with no QKD key",
+      "client_random": "05060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021222324",
+      "timestamp": 1795000005,
+      "target": "696c6f7275787b7e8184878a8d909396999c9fa2a5a8abaeb1b4b7babdc0c3c6",
+      "offer": [
+        4353
+      ],
+      "share_patterns": [
+        [
+          273,
+          [
+            1184,
+            7,
+            8
+          ]
+        ]
+      ],
+      "client_sig_alg": 517,
+      "client_vk_pattern": [
+        897,
+        13,
+        10
+      ],
+      "requested_key_size": 32,
+      "client_sae_id": "",
+      "qkd_capable": false,
+      "hello_sig_pattern": [
+        809,
+        17,
+        12
+      ],
+      "server_random": "cdd2d7dce1e6ebf0f5faff04090e13181d22272c31363b40454a4f54595e6368",
+      "chosen_suite": 4353,
+      "server_vk_pattern": [
+        897,
+        19,
+        14
+      ],
+      "kem_ct_pattern": [
+        1088,
+        23,
+        16
+      ],
+      "hybrid": false,
+      "qkd_key_id": "",
+      "master_sae_id": "sae-gateway-1",
+      "qkd_key_len": 0,
+      "policy_serial": 5,
+      "transcript_sig_pattern": [
+        809,
+        29,
+        18
+      ],
+      "kem_ss": "41607f9ebddcfb1a39587796b5d4f31231506f8eadcceb0a29486786a5c4e302",
+      "qkd_key": "",
+      "client_hello_len": 2994,
+      "client_hello_start": "0300000000000000342e3005060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021222324000000006afd86c5696c6f7275787b7e8184878a8d909396999c9fa2a5a8abaeb1b4b7babdc0c3c601110101",
+      "client_hello_sha3_256": "dcd8803453c52950ee51d474137d7017d9d253a3e5c2c02b4df7c4eeb68abd0b",
+      "hello_digest": "4a5916128fd90156c779efeeb26f17c6815fa3053c6ea2fe059086b1bdf77848",
+      "hello_signed_bytes": "707174672d7369672d7634020517676174657761792f76342f636c69656e742d68656c6c6f00000000000000204a5916128fd90156c779efeeb26f17c6815fa3053c6ea2fe059086b1bdf77848",
+      "server_hello_len": 2875,
+      "server_hello_sha3_256": "28ad95dda3a9d8f5a5f88df918a633f056b982a4e4f4a9335ec60348c7e78a92",
+      "transcript": "180078970b75c9fbc979f2b683410878eab44135e3a381f4658820b8b4ef66c6",
+      "transcript_signed_bytes": "707174672d7369672d763402051c676174657761792f76342f7365727665722d7472616e7363726970740000000000000020180078970b75c9fbc979f2b683410878eab44135e3a381f4658820b8b4ef66c6",
+      "salt": "9400c3f832c18c63cefd67ea894df5d390d7160c5b56d92fc68ab109844a1944",
+      "k_c2s": "d151eb33f467bae6f3416283c4aaeb5b368c3c020317aa534a3d82c06e0bbe6c",
+      "k_s2c": "60ec1364c490e029511108ba87adb6157d01e0394110dd1e021b3a68e27d90f2"
+    },
+    {
+      "what": "an offer of both standard suites and one unknown, three shares, std-5 chosen",
+      "client_random": "060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425",
+      "timestamp": 1795000006,
+      "target": "6a6d707376797c7f8285888b8e9194979a9da0a3a6a9acafb2b5b8bbbec1c4c7",
+      "offer": [
+        4097,
+        4351,
+        4098
+      ],
+      "share_patterns": [
+        [
+          273,
+          [
+            1184,
+            7,
+            9
+          ]
+        ],
+        [
+          511,
+          [
+            100,
+            8,
+            9
+          ]
+        ],
+        [
+          274,
+          [
+            1568,
+            9,
+            9
+          ]
+        ]
+      ],
+      "client_sig_alg": 530,
+      "client_vk_pattern": [
+        2592,
+        13,
+        11
+      ],
+      "requested_key_size": 32,
+      "client_sae_id": "sae-client-6",
+      "qkd_capable": true,
+      "hello_sig_pattern": [
+        4627,
+        17,
+        13
+      ],
+      "server_random": "ced3d8dde2e7ecf1f6fb00050a0f14191e23282d32373c41464b50555a5f6469",
+      "chosen_suite": 4098,
+      "server_vk_pattern": [
+        2592,
+        19,
+        15
+      ],
+      "kem_ct_pattern": [
+        1568,
+        23,
+        17
+      ],
+      "hybrid": true,
+      "qkd_key_id": "8f4b2c1e-0000-4000-8000-000000000006",
+      "master_sae_id": "sae-gateway-1",
+      "qkd_key_len": 32,
+      "policy_serial": 6,
+      "transcript_sig_pattern": [
+        4627,
+        29,
+        19
+      ],
+      "kem_ss": "4261809fbeddfc1b3a597897b6d5f4133251708faecdec0b2a496887a6c5e403",
+      "qkd_key": "2e39444f5a65707b86919ca7b2bdc8d3dee9f4ff0a15202b36414c57626d7883",
+      "client_hello_len": 10199,
+      "client_hello_start": "0300000000000000342e30060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425000000006afd86c66a6d707376797c7f8285888b8e9194979a9da0a3a6a9acafb2b5b8bbbec1c4c703100110ff100203",
+      "client_hello_sha3_256": "6a4ebe3c13801fe2a703d808db07488bddbb01907adf3d2971df896dff99ad84",
+      "hello_digest": "906614901d03d8a6d2fff5db625fb4e4809038b1314b604e29e593ff7ee43427",
+      "hello_signed_bytes": "707174672d7369672d7634021217676174657761792f76342f636c69656e742d68656c6c6f0000000000000020906614901d03d8a6d2fff5db625fb4e4809038b1314b604e29e593ff7ee43427",
+      "server_hello_len": 8904,
+      "server_hello_sha3_256": "5cce6356241f7e73d5f2329d8e30c7a3000cad6dafba0e756a2c492d1cf67b96",
+      "transcript": "d5d7c4362a7fc1465f4d56f8d31a03561f924aedd11fce558036368cfcba324a",
+      "transcript_signed_bytes": "707174672d7369672d763402121c676174657761792f76342f7365727665722d7472616e7363726970740000000000000020d5d7c4362a7fc1465f4d56f8d31a03561f924aedd11fce558036368cfcba324a",
+      "salt": "e336d371e06670dbb63683f0cee3364baf71bccc8fed4a8ef2057e9ce1f75893",
+      "k_c2s": "c478c6cbaf96e76135e7a45c2f9213ef0f006fe0c5108ee81085cdd0df10e3fc",
+      "k_s2c": "8b53c37b14c46ad78ef302e4fafef58160e6f09cad6ce0a9dfef5c6ec5ec00ca"
+    },
+    {
+      "what": "hash-5 with a QKD key",
+      "client_random": "0708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20212223242526",
+      "timestamp": 1795000007,
+      "target": "6b6e7174777a7d808386898c8f9295989b9ea1a4a7aaadb0b3b6b9bcbfc2c5c8",
+      "offer": [
+        4610
+      ],
+      "share_patterns": [
+        [
+          274,
+          [
+            1568,
+            7,
+            10
+          ]
+        ]
+      ],
+      "client_sig_alg": 516,
+      "client_vk_pattern": [
+        64,
+        13,
+        12
+      ],
+      "requested_key_size": 32,
+      "client_sae_id": "sae-client-7",
+      "qkd_capable": true,
+      "hello_sig_pattern": [
+        29792,
+        17,
+        14
+      ],
+      "server_random": "cfd4d9dee3e8edf2f7fc01060b10151a1f24292e33383d42474c51565b60656a",
+      "chosen_suite": 4610,
+      "server_vk_pattern": [
+        64,
+        19,
+        16
+      ],
+      "kem_ct_pattern": [
+        1568,
+        23,
+        18
+      ],
+      "hybrid": true,
+      "qkd_key_id": "8f4b2c1e-0000-4000-8000-000000000007",
+      "master_sae_id": "sae-gateway-1",
+      "qkd_key_len": 32,
+      "policy_serial": 7,
+      "transcript_sig_pattern": [
+        29792,
+        29,
+        20
+      ],
+      "kem_ss": "436281a0bfdefd1c3b5a7998b7d6f51433527190afceed0c2b4a6988a7c6e504",
+      "qkd_key": "2f3a45505b66717c87929da8b3bec9d4dfeaf5000b16212c37424d58636e7984",
+      "client_hello_len": 31540,
+      "client_hello_start": "0300000000000000342e300708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20212223242526000000006afd86c76b6e7174777a7d808386898c8f9295989b9ea1a4a7aaadb0b3b6b9bcbfc2c5c801120201",
+      "client_hello_sha3_256": "80b11417ffe60a8f264e2c8f11cd1197a848b4777dbdd08349223bb54209656d",
+      "hello_digest": "f7769c556493958c030ea4cd0b5bc516635d65996f11ce20f07dd35f5d923282",
+      "hello_signed_bytes": "707174672d7369672d7634020417676174657761792f76342f636c69656e742d68656c6c6f0000000000000020f7769c556493958c030ea4cd0b5bc516635d65996f11ce20f07dd35f5d923282",
+      "server_hello_len": 31541,
+      "server_hello_sha3_256": "bd6be080eba43fb64813debe60150c2e6a76a462594236cdf386f0df2da6983b",
+      "transcript": "8822766a75337504d44a636208137eede4ae82bb14e54297561b1b85cfc83b39",
+      "transcript_signed_bytes": "707174672d7369672d763402041c676174657761792f76342f7365727665722d7472616e73637269707400000000000000208822766a75337504d44a636208137eede4ae82bb14e54297561b1b85cfc83b39",
+      "salt": "b222163ad08adfdfa950a9961df5fefec4d53f36b15e897d5b7684b88d811b02",
+      "k_c2s": "9e8a7f2f2e24356d4c7a7b2551d43e451107fe20bf28ff19e7802bbf8b460515",
+      "k_s2c": "23ea267f5f595ee72e0fac161840b1c4743009d1924c85164b37093fe4e947e9"
+    },
+    {
+      "what": "hash-1 with no QKD key",
+      "client_random": "08090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021222324252627",
+      "timestamp": 1795000008,
+      "target": "6c6f7275787b7e8184878a8d909396999c9fa2a5a8abaeb1b4b7babdc0c3c6c9",
+      "offer": [
+        4609
+      ],
+      "share_patterns": [
+        [
+          273,
+          [
+            1184,
+            7,
+            11
+          ]
+        ]
+      ],
+      "client_sig_alg": 515,
+      "client_vk_pattern": [
+        32,
+        13,
+        13
+      ],
+      "requested_key_size": 32,
+      "client_sae_id": "",
+      "qkd_capable": false,
+      "hello_sig_pattern": [
+        17088,
+        17,
+        15
+      ],
+      "server_random": "d0d5dadfe4e9eef3f8fd02070c11161b20252a2f34393e43484d52575c61666b",
+      "chosen_suite": 4609,
+      "server_vk_pattern": [
+        32,
+        19,
+        17
+      ],
+      "kem_ct_pattern": [
+        1088,
+        23,
+        19
+      ],
+      "hybrid": false,
+      "qkd_key_id": "",
+      "master_sae_id": "sae-gateway-1",
+      "qkd_key_len": 0,
+      "policy_serial": 8,
+      "transcript_sig_pattern": [
+        17088,
+        29,
+        21
+      ],
+      "kem_ss": "446382a1c0dffe1d3c5b7a99b8d7f61534537291b0cfee0d2c4b6a89a8c7e605",
+      "qkd_key": "",
+      "client_hello_len": 18408,
+      "client_hello_start": "0300000000000000342e3008090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021222324252627000000006afd86c86c6f7275787b7e8184878a8d909396999c9fa2a5a8abaeb1b4b7babdc0c3c6c901120101",
+      "client_hello_sha3_256": "268ffeae40c8601208c9176c77f0b0efa6ec8646f05c9e21bd0c9d1b811ce30f",
+      "hello_digest": "abab69d3cc501fc8cf76a0e27308297c9eeea5a633c265999c5ad42ab447ab35",
+      "hello_signed_bytes": "707174672d7369672d7634020317676174657761792f76342f636c69656e742d68656c6c6f0000000000000020abab69d3cc501fc8cf76a0e27308297c9eeea5a633c265999c5ad42ab447ab35",
+      "server_hello_len": 18289,
+      "server_hello_sha3_256": "bea5225ae5c0c01f9b67b071009619938f9c0c70b55d8e9813abd1d1aadda42f",
+      "transcript": "3b23c5d5edb60aa432a3facf60986ce907be56dfb47e81bd396ae1f3a526336c",
+      "transcript_signed_bytes": "707174672d7369672d763402031c676174657761792f76342f7365727665722d7472616e73637269707400000000000000203b23c5d5edb60aa432a3facf60986ce907be56dfb47e81bd396ae1f3a526336c",
+      "salt": "63c095633b899a9640e9aa545abcd60068b6e390600fbf6648260ac473331788",
+      "k_c2s": "1fd6b17af2dad3789fbf70b99ca50a69d257c0d1a78bfd94ee136a38a9b0352c",
+      "k_s2c": "c353e397cf6cf926514c713475ce27e914f82f4d039806c33b6b87775796a24d"
+    },
+    {
+      "what": "hash-5f with no QKD key",
+      "client_random": "090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728",
+      "timestamp": 1795000009,
+      "target": "6d707376797c7f8285888b8e9194979a9da0a3a6a9acafb2b5b8bbbec1c4c7ca",
+      "offer": [
+        4611
+      ],
+      "share_patterns": [
+        [
+          274,
+          [
+            1568,
+            7,
+            12
+          ]
+        ]
+      ],
+      "client_sig_alg": 518,
+      "client_vk_pattern": [
+        64,
+        13,
+        14
+      ],
+      "requested_key_size": 32,
+      "client_sae_id": "",
+      "qkd_capable": false,
+      "hello_sig_pattern": [
+        49856,
+        17,
+        16
+      ],
+      "server_random": "d1d6dbe0e5eaeff4f9fe03080d12171c21262b30353a3f44494e53585d62676c",
+      "chosen_suite": 4611,
+      "server_vk_pattern": [
+        64,
+        19,
+        18
+      ],
+      "kem_ct_pattern": [
+        1568,
+        23,
+        20
+      ],
+      "hybrid": false,
+      "qkd_key_id": "",
+      "master_sae_id": "sae-gateway-1",
+      "qkd_key_len": 0,
+      "policy_serial": 9,
+      "transcript_sig_pattern": [
+        49856,
+        29,
+        22
+      ],
+      "kem_ss": "456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8e706",
+      "qkd_key": "",
+      "client_hello_len": 51592,
+      "client_hello_start": "0300000000000000342e30090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728000000006afd86c96d707376797c7f8285888b8e9194979a9da0a3a6a9acafb2b5b8bbbec1c4c7ca01120301",
+      "client_hello_sha3_256": "98437c625a1c91e34da22dadd4ba71c36be1d7ea2824e16f1c5fb7bd103bc2ac",
+      "hello_digest": "e2ac85ebeb0c58ebca1fe3c8a47dad7ce4894ab77d20225e2bf29732b60c13c3",
+      "hello_signed_bytes": "707174672d7369672d7634020617676174657761792f76342f636c69656e742d68656c6c6f0000000000000020e2ac85ebeb0c58ebca1fe3c8a47dad7ce4894ab77d20225e2bf29732b60c13c3",
+      "server_hello_len": 51569,
+      "server_hello_sha3_256": "39e391d0d8977e88ed88221344e22ae0259f18475df985549e1fe768a4fa8d70",
+      "transcript": "60fbf50126f7f23c0f66701f69efbbc080299f8873b7bf864edf9cad9c02a398",
+      "transcript_signed_bytes": "707174672d7369672d763402061c676174657761792f76342f7365727665722d7472616e736372697074000000000000002060fbf50126f7f23c0f66701f69efbbc080299f8873b7bf864edf9cad9c02a398",
+      "salt": "30bedbdd892bd012dc6e8db9a300a1e6ba21cb42106df1aa639d23fba700fe15",
+      "k_c2s": "3a4e39371adec35f1cb7d9d90a086492d754ede8b43bbaeee6227bee32f33d91",
+      "k_s2c": "216c5c06b92091a1fdc966e7aaaa9f5fe1f0021db6f7398491c0d59cf93c587e"
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "_about": "Generated independently (Python hashlib SHA3-256 + hmac) from docs/KEY-SCHEDULE.md. Byte-pattern inputs are NOT valid keys, only hashed. Rust: tests/kdf_kat.rs.",
+  "inputs": {
+    "client_version": "relay-7",
+    "server_version": "relay-7",
+    "distinct_versions": {
+      "client_version": "relay-7a",
+      "server_version": "relay-7b"
+    },
+    "client_random": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "timestamp": 1789000000,
+    "kem_ek": "byte[i]=(7i+3)&255, 1184 bytes",
+    "client_falcon_vk": "byte[i]=(17i+1)&255, 897 bytes",
+    "client_slh_dsa_vk": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+    "hello_sig": "byte[i]=(19i+7)&255, 809 bytes",
+    "server_random": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+    "server_falcon_vk": "byte[i]=(13i+5)&255, 897 bytes",
+    "server_slh_dsa_vk": "0b223950677e95acc3daf1081f364d647b92a9c0d7ee051c334a61788fa6bdd4",
+    "kem_ct": "byte[i]=(11i+9)&255, 1088 bytes",
+    "kem_ss": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+    "physical_key": "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+  },
+  "expected": {
+    "hello_digest": "d97c2f90443221ae9f5d1ffa60d4d4d063b69f6d6f0f4a9654f579616b3b56f3",
+    "transcript": "42b1f1e1b396ba610dcc72336821588d50d7ac9c687509f8bb40167f48789a6b",
+    "transcript_distinct_versions": "901f86e4b04aa10f9afc2c265e2d4713d046f0e0fa1bba71dc9792489874f0bf",
+    "key_c2s": "160c4d92307b3b3df449b225e565cf49756c301ab298fd2599da7c5ec3968b25",
+    "key_s2c": "7c24c4454b2d845e00754853e528740bbf327da104418b0a1cc315476bc82115",
+    "ratchet_epoch1_hash_only_from_c2s": "d76a32ada9f63e35e24859039b116654dffd0989f6dae192379ad04c4f6dab54",
+    "ratchet_epoch2_kem_only_from_epoch1": "617e6942409db2fe7dbdc33ac13e8f9fd65625d682dc8cc3625fa4cc56e83564",
+    "ratchet_epoch3_kem_and_physical_from_epoch2": "32a9a02afcd32e0bf79fd8b28149afbc8eae499f9f91383f4706168fba5a6931",
+    "ratchet_epoch4_physical_only_from_epoch3": "6d9fa8ffe6596d59de1b7993cbcb357ddbea9d606014b1818666ce00d5231b93"
+  },
+  "rules": {
+    "hello_digest": "SHA3(D[relay/v7/hello]||len||version_c||len||cr||len||be64(timestamp)||len||ek||len||cvk||len||cslh), signed by the client",
+    "transcript": "SHA3(D[relay/v7/transcript]||len||version_c||len||cr||len||be64(timestamp)||len||ek||len||cvk||len||cslh||len||hello_sig||len||version_s||len||sr||len||svk||len||sslh||len||ct), signed by the server",
+    "versions": "version_c and version_s are the bytes of the client's and the server's version fields; expected.transcript uses inputs.client_version and inputs.server_version, expected.transcript_distinct_versions uses inputs.distinct_versions",
+    "directional_key": "HMAC(kem_ss, D[relay/v4/key/dir]||len||transcript), unchanged since relay-4",
+    "ratchet": "HMAC(k_n, D[relay/v5/ratchet]||len(4)||be32(n+1)||len||fresh||len||physical), fresh and physical empty when absent, unchanged since relay-5"
+  }
+}

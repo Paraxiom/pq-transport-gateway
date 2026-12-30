@@ -59,8 +59,8 @@ Reading: with `k0` leaked, the hash-only epochs 0 and 1 fall as before, and epoc
 
 Honest limits: the offer rides on data, so a direction that never carries data never offers, and the opposite direction then ratchets hash-only (the log says so). Post-compromise security is per epoch boundary: a key compromised mid-epoch exposes the rest of that epoch, up to `REKEY_EVERY_RECORDS` records. The symbolic model treats the OFFER as guarded delivery, which is what an AEAD record under an authenticated session provides.
 
-## How to say this
+## What this establishes
 
-Say: *"The relay record layer is symbolically verified (Verifpal 1.4.10, three epochs, 2 sessions unchanged at 3) for confidentiality and injective authentication of every record, and the one-way ratchet is verified to give backward secrecy: a key recovered later does not expose earlier epochs. It does not give post-compromise security; a compromised epoch key exposes the rest of that connection."*
+**Established:** *"The relay record layer is symbolically verified (Verifpal 1.4.10, three epochs, 2 sessions unchanged at 3) for confidentiality and injective authentication of every record, and the one-way ratchet is verified to give backward secrecy: a key recovered later does not expose earlier epochs. It does not give post-compromise security; a compromised epoch key exposes the rest of that connection."*
 
-Do not say: "the ratchet limits the damage of a key compromise" without the direction, "forward-secure records", or anything implying the counter-based rekey adds entropy.
+**Not established, and not to be claimed:** "the ratchet limits the damage of a key compromise" without the direction, "forward-secure records", or anything implying the counter-based rekey adds entropy.

@@ -86,3 +86,11 @@ path = "fuzz_targets/server_hello_path.rs"
 test = false
 doc = false
 bench = false
+
+# Wire 4.0: the readers of its two hello messages.
+[[bin]]
+name = "wire4_hello"
+path = "fuzz_targets/wire4_hello.rs"
+test = false
+doc = false
+bench = false

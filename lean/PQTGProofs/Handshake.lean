@@ -1,14 +1,26 @@
 /-
   PQTGProofs.Handshake
 
-  Wire-format and protocol-shape lemmas for the v2 KEM-based handshake.
+  Size checks for the v2 KEM-based handshake.
 
-  Scope: this file proves *parameter conformance* and *protocol-shape*
-  properties — sizes, framing limits, and structural injectivity claims.
-  It does NOT prove cryptographic security properties (IND-CCA, mutual
-  auth, forward secrecy); those are inherited from FIPS 203/204/206 and
-  assumed of the crates that implement them, none of which this project
-  has had externally audited.
+  Scope: constants and arithmetic. The sizes of the handshake fields, the
+  framing limits, and that the hellos fit under them. Nothing here is a
+  security property. ML-KEM correctness and the security of the primitives
+  are assumed from FIPS 203, 204 and 205 and of the crates that implement
+  them, none of which this project has had externally audited.
+
+  Removed on 2026-11-11:
+    * an axiom, `kem_correctness_abstract`, presented as ML-KEM correctness.
+      Its conclusion repeated its hypothesis, so it said nothing about
+      ML-KEM. No theorem used it.
+    * `transcript_inputs_agree` and `distinct_randoms_yield_distinct_inputs`,
+      which added natural numbers and did not model the transcript bytes.
+      The statements about the real encoding are in
+      `PQTGProofs.Transcript` (`transcript_injective`,
+      `distinct_randoms_distinct_transcripts`).
+  Corrected on 2026-11-11: the Falcon-512 signature length. `paraxiom-pqc`
+  produces the constant-time format, 809 bytes; this file said 666, the
+  size of the padded format (see `PQTGProofs.Falcon`).
 
   Wire protocol (v2, KEM-based):
     ClientHello { client_random, kem_ek, falcon_vk, slh_dsa_vk, … }
@@ -58,8 +70,10 @@ def conn_timeout_secs : ℕ := 30
 /-- Length-prefix field width (`u32` big-endian). -/
 def length_prefix_size : ℕ := 4
 
-/-- Falcon-512 maximum signature size. -/
-def falcon_sig_max : ℕ := 666
+/-- Falcon-512 signature length as `paraxiom-pqc` encodes it: the fixed-length
+    form. Checked against the code by the tests of `src/suite.rs` and by the
+    relay's layout tests. -/
+def falcon_sig_len : ℕ := 809
 
 /-- Domain separator string "pqtg-transcript-v2" (18 bytes). -/
 def transcript_domain_sep_len : ℕ := 18
@@ -85,10 +99,10 @@ theorem client_hello_fits :
 /-- ServerHello payload (random + 2 vks + ciphertext + Falcon signature
     + small overhead) fits within the framing limit. -/
 theorem server_hello_fits :
-    random_size + falcon_vk_size + slh_dsa_vk_size + kem_ct_size + falcon_sig_max + 16
+    random_size + falcon_vk_size + slh_dsa_vk_size + kem_ct_size + falcon_sig_len + 16
       < max_hello_bytes := by
   norm_num [random_size, falcon_vk_size, slh_dsa_vk_size, kem_ct_size,
-            falcon_sig_max, max_hello_bytes]
+            falcon_sig_len, max_hello_bytes]
 
 /-! ## Transcript structure
 
@@ -109,44 +123,12 @@ theorem transcript_input_size_eq : transcript_input_size = 3263 := by
   norm_num [transcript_input_size, transcript_domain_sep_len, random_size,
             length_prefix_size, kem_ek_size, falcon_vk_size, kem_ct_size]
 
-/-! ## Structural injectivity claims
+/-! ## What the transcript bytes determine
 
-  These are *protocol-shape* lemmas at the byte level — not hash-collision
-  claims. They say "if both sides feed identical bytes, they get identical
-  inputs to the hash"; the hash determinism that turns this into "same
-  transcript digest" is a property of SHA3-256, assumed externally.
+  See `PQTGProofs.Transcript`: the transcript encoding is injective, so two
+  handshakes that differ in a random or in any field hash different bytes.
+  ML-KEM correctness (both sides derive the same shared secret) is assumed
+  from FIPS 203 and is not formalized in this project.
 -/
-
-/-- If client and server agree on every transcript-feeding component, they
-    feed the same bytes to the transcript hash. Structural prerequisite
-    for both sides to derive the same `transcript` value. -/
-theorem transcript_inputs_agree
-    (cr1 cr2 sr1 sr2 ek1 ek2 vk1 vk2 ct1 ct2 : ℕ)
-    (h_cr : cr1 = cr2) (h_sr : sr1 = sr2)
-    (h_ek : ek1 = ek2) (h_vk : vk1 = vk2) (h_ct : ct1 = ct2) :
-    cr1 + sr1 + ek1 + vk1 + ct1 = cr2 + sr2 + ek2 + vk2 + ct2 := by
-  rw [h_cr, h_sr, h_ek, h_vk, h_ct]
-
-/-- Distinct client randoms force distinct transcript inputs (structural,
-    not hash-collision-resistance). -/
-theorem distinct_randoms_yield_distinct_inputs (r1 r2 fixed : ℕ) (h : r1 ≠ r2) :
-    r1 + fixed ≠ r2 + fixed := by omega
-
-/-! ## ML-KEM correctness — assumed from FIPS 203 §3.3
-
-  The handshake's key-agreement convergence reduces to ML-KEM correctness:
-  for any honestly-generated keypair, decapsulating an honest encapsulation
-  yields the same shared secret. We record this as an axiom (the
-  implementation lives in the `ml-kem` crate; lattice arithmetic
-  is not formalized here).
--/
-
-/-- For ML-KEM honestly run by both parties on a matched keypair `id`,
-    the server's encapsulated shared secret equals the client's
-    decapsulated shared secret. Inputs are abstract `ℕ` indices into
-    keypair / ciphertext space; the property is the agreement equality. -/
-axiom kem_correctness_abstract
-    (id : ℕ) (ss_server ss_client : ℕ)
-    (h : ss_server = ss_client) : ss_server = ss_client
 
 end PQTGProofs.Handshake

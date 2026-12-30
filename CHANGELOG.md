@@ -1,5 +1,78 @@
 # Changelog
 
+## 4.0.0 (2026-12-30)
+
+A major version, because the relay's wire and the library's interface change.
+The gateway's default wire is still `3.2`, with the same bytes as in 3.1.3.
+Every entry of the work is in `docs/CHANGES-IN-DETAIL-4.0.md`.
+
+### Before upgrading from 3.1.3
+
+- **Relays: upgrade both ends together.** The relay speaks `relay-7` and 3.1.3
+  speaks `relay-4`. A pair with one end upgraded refuses every session.
+- **Opening a tunnel takes longer.** Each key change is held to a fixed window
+  (`relay.commit_window_ms`, 100 ms by default), so that its timing does not
+  show which keys were used.
+- **A signing fault stops the process**, with exit code 86. Under systemd, set
+  `RestartPreventExitStatus=86`, or the service manager undoes the stop
+  (`SPECS.md` section 10). `PQTG_FAULT_RECORD` can name a file that keeps the
+  process stopped across reboots.
+- **A delivered key no longer says it is a QKD key.** `algorithm` was
+  `"QKD-BB84"` and `qkd_enhanced` was `true` on every key. They are now
+  `"key-manager"` and `false`, unless the operator declares otherwise
+  (`qkd.declared_key_source`, `qkd.declared_qkd`). A client that tests these
+  values sees the change.
+- **Library.** Signing goes through a key handle:
+  `PqKeyExchange::falcon_signing_key` and `PqSession::sign_and_encrypt` have
+  new types, and `relay::ratchet_step` takes one more argument.
+
+### Added
+
+- **Wire `4.0`, off unless `proxy.versions` lists it.** The client chooses a
+  suite among those its line allows. The default suite is ML-KEM-1024 with
+  ML-DSA-87. The others are ML-KEM-768 with ML-DSA-65, Falcon-512, and three
+  that sign with SLH-DSA. Its signing keys come from the key store.
+- **A tunnel under that handshake** (`relay.handshake = "4.0"`); `relay-7`
+  stays the default.
+- **A change of suite inside an open tunnel**, on an order signed by the root
+  key with LMS. Only for a tunnel under wire `4.0` whose device sets
+  `relay.answer_switch` (off by default), and only inside one signature
+  family. Every other tunnel or session on a retired suite is closed at the
+  order's second moment. Tested on one computer, not between two hosts.
+- **Physical keys in the relay's ratchet**, from a source the operator
+  supplies. No strength is claimed for such a key (`docs/THREAT-MODEL.md` O8).
+- **Padded records** in the relay, and a signed wire version.
+- **A key store** with one key per file and role, and an audit key that signs
+  the audit log with SLH-DSA-SHAKE-256s.
+- **The clients' file is read again on SIGHUP**, without a restart.
+- **A console page and a terminal display** of what a gateway is doing. They
+  never show key bytes.
+- **The parts of a status log and of an install's signed record** that need no
+  network. The gateway does not consult a status log yet.
+
+### Changed
+
+- Dependencies: `reqwest` 0.12 and `paraxiom-pqc` 0.3.5. `cargo audit` reports
+  no vulnerability (29 December 2026). `ring` is still in the tree, under the
+  TLS client that reaches the key manager.
+- The gateway makes all its cryptographic calls through one provider
+  (`src/provider.rs`).
+- Builds and passes its lints on Rust 1.101.
+
+### Checks
+
+- Verus checks the session's nonce rule and signed frames, the relay's record
+  position, and the hello replay guard's step.
+  `ReplayGuard::check_and_insert_if`, which counts a hello and remembers it in
+  one step, is outside that proof.
+- The wire `4.0` handshake and the relay handshake were checked in a symbolic
+  model (Verifpal), within that tool's bounds. No model, Lean statement or
+  Verus contract covers the change of suite inside an open tunnel.
+- `tools/acvp-symmetric` runs NIST's published cases for AES-256-GCM, SHA3-256
+  and HMAC-SHA3-256 through the provider: 1431 compared, 1431 equal. A sample
+  session on NIST's ACVTS Demo server passed its 569 cases. That is a test and
+  not a validation: PQTG has none.
+
 ## 3.1.3 (2026-12-13)
 
 Same wire versions and relay version as 3.1.2. One dependency only.

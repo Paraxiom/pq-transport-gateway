@@ -25,15 +25,20 @@
 use crate::{
     audit,
     auth::{Authenticator, AuthorizedKey},
-    config::{Config, ProxyConfig, WIRE_2_1, WIRE_3_2},
+    config::{Config, ProxyConfig, WIRE_2_1, WIRE_3_2, WIRE_4_0},
     crypto::{
         derive_session_key, derive_v3_session_key, encapsulate_to, mix_keys, random_bytes,
         transcript_hash, transcript_hash_v3, HandshakeVersion, PqKeyExchange, PqSession, Role,
         FALCON_512_VK_LEN, MIN_SESSION_FRAME_BYTES, ML_KEM_768_EK_LEN, SLH_DSA_SHAKE128F_VK_LEN,
     },
+    handshake4::{self, QkdKey},
+    keystore::{KeyStore, Role as KeyRole},
+    live::Live,
     qkd_client::{QkdClient, Status},
     ratelimit::ClientLimiter,
     replay::{ReplayGuard, Verdict},
+    session4::{Session4, FRAME_OVERHEAD},
+    signing::SignSite,
 };
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -51,7 +56,14 @@ use zeroize::Zeroizing;
 pub struct ProxyServer {
     config: Arc<Config>,
     qkd_client: Arc<QkdClient>,
-    authenticator: Arc<Authenticator>,
+    /// Who is let in, as the clients' file read at the start or at the last
+    /// reload (`src/reload.rs`). A hello is judged against the value of the
+    /// moment it arrives.
+    authenticator: Arc<Live<Authenticator>>,
+    /// The order of the root in force, if this gateway trusts a root
+    /// (`src/suite_order.rs`). A hello under wire 4.0 is judged under the
+    /// order of the moment it arrives.
+    orders: Arc<crate::suite_order::Orders>,
     host_key: Arc<PqKeyExchange>,
     /// v3 hello replay guard (backlog B8): every admitted `client_random`
     /// inside the freshness window. Shared by all connections; the critical
@@ -66,6 +78,12 @@ pub struct ProxyServer {
     /// At most one loud log line a minute for each alarm about one SAE. The
     /// audit log gets every alarm.
     alarm_lines: Arc<Mutex<ClientLimiter>>,
+    /// The key store, when this gateway speaks wire 4.0
+    /// (`proxy.versions` lists it): its `gateway-handshake` keys sign the
+    /// 4.0 transcripts, and its install identifier is the target a 4.0
+    /// hello must name. `None`: 4.0 is off, and a 4.0 hello is refused at
+    /// the version check.
+    wire4_keys: Option<Arc<KeyStore>>,
     /// The connections `serve` holds now, in all and for each source.
     connections: Arc<Mutex<Connections>>,
 }
@@ -240,7 +258,7 @@ fn charge(
 
 /// A finished handshake: the session, and which authorized key it belongs to.
 struct Established {
-    session: PqSession,
+    session: LiveSession,
     /// The client's Falcon key, as its hello gave it. Not used after the
     /// handshake: the session holds its own copy for the inner signatures.
     #[allow(dead_code)]
@@ -248,6 +266,59 @@ struct Established {
     /// The `key_id` of the client's `authorized_keys` line, which the
     /// per-client limits are counted under.
     client_key_id: String,
+}
+
+/// A session, as the handshake that opened it left it.
+enum LiveSession {
+    /// Wire 2.1 or 3.2: every message carries a Falcon signature inside.
+    Signed(PqSession),
+    /// Wire 4.0: no signature inside a message (`src/session4.rs`).
+    V4(Session4),
+}
+
+/// Open the key store for wire 4.0, when `proxy.versions` lists it. A
+/// gateway that lists 4.0 and cannot sign a 4.0 handshake does not start:
+/// refused are a configuration with no key store, a store that does not
+/// open, and one with no `gateway-handshake` key that still signs now.
+fn open_wire4_keys(config: &Config) -> Result<Option<Arc<KeyStore>>> {
+    if !config.proxy.accepts_wire(WIRE_4_0) {
+        return Ok(None);
+    }
+    let folder = config
+        .security
+        .key_store
+        .as_deref()
+        .filter(|folder| !folder.trim().is_empty())
+        .ok_or_else(|| {
+            anyhow!(
+                "proxy.versions lists {WIRE_4_0:?} and the configuration names no key store: \
+                 set key_store under [security] and make a handshake key with \
+                 --generate-keys --alg ml-dsa-87 --role gateway-handshake"
+            )
+        })?;
+    let store = KeyStore::open(std::path::Path::new(folder))
+        .with_context(|| format!("opening the key store {folder} for wire {WIRE_4_0}"))?;
+    let now = unix_now();
+    let signing: Vec<String> = store
+        .with_role(KeyRole::GatewayHandshake)
+        .filter(|key| !key.ended_at(now))
+        .map(|key| key.printed_fingerprint())
+        .collect();
+    if signing.is_empty() {
+        return Err(anyhow!(
+            "proxy.versions lists {WIRE_4_0:?} and the key store {folder} has no \
+             gateway-handshake key that still signs: make one with \
+             --generate-keys --alg ml-dsa-87 --role gateway-handshake"
+        ));
+    }
+    info!(
+        "Wire {WIRE_4_0} is on. A client names this gateway by its install identifier, {}, and \
+         pins one of its handshake keys: {}",
+        store.printed_install_id(),
+        signing.join(", ")
+    );
+    audit::log_wire4_ready(&store.printed_install_id(), &signing);
+    Ok(Some(Arc::new(store)))
 }
 
 /// Seconds since the Unix epoch, the clock the v3 hello timestamp is compared
@@ -314,14 +385,15 @@ enum NotAdmitted {
 /// First sight (B8) of a hello that passed `check_hello_v3`, and the charge
 /// for it, as one step under the guard's lock: the hello is remembered only
 /// if `charge` accepts it, and `charge` is asked only for a hello that is
-/// neither a replay nor refused for lack of room.
+/// neither a replay nor refused for lack of room
+/// (`ReplayGuard::check_and_insert_if`, which is outside the Verus proof).
 ///
 /// So the guard holds admitted hellos and nothing else, and a client's
-/// allowance of handshakes bounds what that client can put in it. Up to
-/// 3.1.0 the hello was remembered first and charged afterwards: a client
-/// over its allowance, or one sending signed hellos that named an SAE ID it
-/// does not own, was refused every time and filled the guard all the same,
-/// and a full guard refuses every client.
+/// allowance of handshakes bounds what that client can put in it. Before,
+/// the hello was remembered first and charged afterwards: a client over its
+/// allowance, or one sending signed hellos that named an SAE ID it does not
+/// own, was refused every time and filled the guard all the same, and a
+/// full guard refuses every client.
 ///
 /// A hello refused by `charge` is therefore not remembered: presented again
 /// inside the window, by the client or by someone who recorded it, it is
@@ -481,7 +553,7 @@ impl ClientHelloV3 {
                 "ClientHelloV3.falcon_vk does not match the signing identity"
             ));
         }
-        self.hello_sig = identity.sign_transcript(&self.digest())?;
+        self.hello_sig = identity.sign_falcon(SignSite::GatewayClientHello, &self.digest())?;
         Ok(())
     }
 
@@ -658,6 +730,31 @@ pub struct KeyMetadata {
     pub qkd_enhanced: bool,
 }
 
+/// What the gateway writes on a key it hands out.
+///
+/// The gateway relays keys from the key manager it was pointed at. It does
+/// not know how they were made, so it names no protocol of its own: until
+/// 2026-11-21 it wrote `"QKD-BB84"` and `qkd_enhanced: true` on every key,
+/// whatever the key manager was, a bench stand-in included. Now `algorithm`
+/// is what the operator declared (`qkd.declared_key_source`), or
+/// `"key-manager"`, and `qkd_enhanced` is the operator's declaration
+/// (`qkd.declared_qkd`), `false` unless given. Both are the operator's word:
+/// a client that needs to know a key is a QKD key checks that by another
+/// road (docs/CLIENT-INTEGRATION.md). The fields and their order are
+/// unchanged, so the bytes of a response differ only in these values.
+pub fn key_metadata(qkd: &crate::config::QkdConfig, created_at: i64) -> KeyMetadata {
+    KeyMetadata {
+        algorithm: qkd
+            .declared_key_source
+            .as_deref()
+            .unwrap_or(crate::config::UNDECLARED_KEY_SOURCE)
+            .to_string(),
+        created_at,
+        expires_at: None,
+        qkd_enhanced: qkd.declared_qkd,
+    }
+}
+
 /// 2.1: the v2 handshake is unchanged, but its session key is now expanded
 /// into one record key per direction with strict receive sequencing
 /// (`crypto::PqSession`). A 2.0 peer seals with the session key itself, in
@@ -750,7 +847,7 @@ impl ServerHandshake<AwaitingHello> {
             host_key.falcon_pk_bytes(),
             &kem_ciphertext,
         );
-        let transcript_sig = host_key.sign_transcript(&transcript)?;
+        let transcript_sig = host_key.sign_falcon(SignSite::GatewayV2Transcript, &transcript)?;
         let server_hello = ServerHello {
             version: PROTOCOL_VERSION.to_string(),
             server_random,
@@ -877,7 +974,7 @@ impl ServerHandshake<AwaitingHello> {
             master_sae_id.as_bytes(),
             qkd_key_len,
         );
-        let transcript_sig = host_key.sign_transcript(&transcript)?;
+        let transcript_sig = host_key.sign_falcon(SignSite::GatewayV3Transcript, &transcript)?;
         let server_hello = ServerHelloV3 {
             version: PROTOCOL_VERSION_V3.to_string(),
             server_random,
@@ -946,10 +1043,14 @@ impl ProxyServer {
         let authenticator = Authenticator::new(&config)?;
         log_wire_policy(&config.proxy, &authenticator);
         log_sae_policy(&authenticator);
+        // Who is let in, as read at this start, for whoever checks the audit
+        // log later. A no-op when the audit log is off.
+        audit::log_policy_loaded(crate::policy::loaded_record(&config, &authenticator));
         info!(
             "Per client and per minute: {} handshakes, {} key requests",
             config.proxy.client_handshakes_per_minute, config.proxy.client_key_requests_per_minute
         );
+        let wire4_keys = open_wire4_keys(&config)?;
         let limits = Arc::new(ClientLimits::new(&config.proxy));
         let alarm_lines = Arc::new(Mutex::new(ClientLimiter::per_minute(1)));
         // The guard must remember a hello for the whole interval in which its
@@ -962,11 +1063,13 @@ impl ProxyServer {
         Ok(Self {
             config,
             qkd_client: Arc::new(qkd_client),
-            authenticator: Arc::new(authenticator),
+            authenticator: Arc::new(Live::new(authenticator)),
+            orders: crate::suite_order::no_orders(),
             host_key,
             replay_guard,
             limits,
             alarm_lines,
+            wire4_keys,
             connections: Arc::new(Mutex::new(Connections::default())),
         })
     }
@@ -993,6 +1096,19 @@ impl ProxyServer {
                 Ok((PqKeyExchange::new()?, false))
             }
         }
+    }
+
+    /// Who is let in, as a reload replaces it (`src/reload.rs`).
+    /// Judge every hello under wire 4.0 that arrives from now on under the
+    /// order of the root in force (`src/suite_order.rs`). Without this call
+    /// the gateway obeys no order.
+    pub fn obeying(mut self, orders: Arc<crate::suite_order::Orders>) -> Self {
+        self.orders = orders;
+        self
+    }
+
+    pub fn clients(&self) -> Arc<Live<Authenticator>> {
+        self.authenticator.clone()
     }
 
     pub async fn check_vendor_api(&self) -> Result<()> {
@@ -1056,8 +1172,11 @@ impl ProxyServer {
             let proxy = self.clone();
             tokio::spawn(async move {
                 let _place = place;
+                // `{:#}` keeps the cause chain: `{}` printed only the
+                // outermost context ("Handshake failed"), which blamed
+                // the client for any failure on this side.
                 if let Err(e) = proxy.handle_connection(stream, addr).await {
-                    error!("Connection error from {}: {}", addr, e);
+                    error!("Connection error from {}: {:#}", addr, e);
                 }
             });
         }
@@ -1153,31 +1272,27 @@ impl ProxyServer {
     /// it (wire 2.1, whose hello proves nothing more), and before anything is
     /// signed, encapsulated or asked of the key manager.
     fn charge_handshake(&self, client_key: &AuthorizedKey, peer_addr: &SocketAddr) -> Result<()> {
-        self.count_handshake(client_key)
-            .inspect_err(|e| self.handshake_over_limit(client_key, peer_addr, e))
+        self.count_handshake(&client_key.key_id)
+            .inspect_err(|e| self.handshake_over_limit(&client_key.key_id, peer_addr, e))
     }
 
-    /// The count alone: takes the limiter's lock for a moment, and writes
-    /// nothing anywhere, so it can run under the replay guard's lock.
-    fn count_handshake(&self, client_key: &AuthorizedKey) -> Result<()> {
+    /// The count alone, for the client counted as `client_key_id`: takes
+    /// the limiter's lock for a moment, and writes nothing anywhere, so it
+    /// can run under the replay guard's lock.
+    fn count_handshake(&self, client_key_id: &str) -> Result<()> {
         charge(
             &self.limits.handshakes,
-            &client_key.key_id,
+            client_key_id,
             "handshakes",
             "proxy.client_handshakes_per_minute",
         )
     }
 
     /// Record a handshake refused because the client is over its allowance.
-    fn handshake_over_limit(
-        &self,
-        client_key: &AuthorizedKey,
-        peer_addr: &SocketAddr,
-        e: &anyhow::Error,
-    ) {
+    fn handshake_over_limit(&self, client_key_id: &str, peer_addr: &SocketAddr, e: &anyhow::Error) {
         audit::log_rate_limited(
             peer_addr,
-            &client_key.key_id,
+            client_key_id,
             "handshakes",
             self.config.proxy.client_handshakes_per_minute as usize,
         );
@@ -1192,9 +1307,40 @@ impl ProxyServer {
         // Read the hello frame ONCE as raw bytes. bincode is not
         // self-describing, so peek the leading `version` string to pick the
         // struct shape (PROTOCOL-V3-QKD-KEYID.md §8), then branch on major.
-        let hello_bytes = read_frame_bytes(stream, MAX_HELLO_BYTES).await?;
+        //
+        // A gateway that speaks wire 4.0 reads up to that version's limit,
+        // which is larger (`wire4::MAX_HELLO_BYTES`: a hello signed with
+        // SLH-DSA does not fit in 16 KiB), and then holds a hello of an
+        // earlier version to the limit it always had.
+        let cap = if self.wire4_keys.is_some() {
+            crate::wire4::MAX_HELLO_BYTES
+        } else {
+            MAX_HELLO_BYTES
+        };
+        let hello_bytes = read_frame_bytes(stream, cap).await?;
         let peek: VersionPeek = bincode::deserialize(&hello_bytes)
             .map_err(|_| anyhow!("Malformed hello: cannot read protocol version"))?;
+        // Wire 4.0 starts with the bytes this peek reads as "4.0"
+        // (`wire4::PREFIX`). It is refused here, on the version alone, by a
+        // gateway whose settings do not list it.
+        if peek.version == WIRE_4_0 {
+            let Some(keys) = self.wire4_keys.as_deref() else {
+                let e = anyhow!(
+                    "wire {WIRE_4_0} is switched off on this gateway (proxy.versions = {:?})",
+                    self.config.proxy.versions
+                );
+                warn!("Refused hello from {}: {}", peer_addr, e);
+                return Err(e);
+            };
+            return self
+                .handshake_v4(stream, peer_addr, &hello_bytes, keys)
+                .await;
+        }
+        if hello_bytes.len() > MAX_HELLO_BYTES {
+            let e = anyhow!("Frame too large: {} > {MAX_HELLO_BYTES}", hello_bytes.len());
+            warn!("Refused hello from {}: {}", peer_addr, e);
+            return Err(e);
+        }
         let version = handshake_for_version(&peek.version).inspect_err(|e| {
             warn!("Refused hello from {}: {}", peer_addr, e);
         })?;
@@ -1218,7 +1364,7 @@ impl ProxyServer {
         falcon_vk: &[u8],
         slh_dsa_vk: &[u8],
         peer_addr: &SocketAddr,
-    ) -> Result<&AuthorizedKey> {
+    ) -> Result<AuthorizedKey> {
         if kem_ek.len() != ML_KEM_768_EK_LEN {
             return Err(anyhow!(
                 "ClientHello.kem_ek wrong size: expected {} bytes, got {}",
@@ -1240,7 +1386,8 @@ impl ProxyServer {
                 slh_dsa_vk.len()
             ));
         }
-        match self.authenticator.verify_client(falcon_vk, slh_dsa_vk) {
+        let authenticator = self.authenticator.now();
+        match authenticator.verify_client(falcon_vk, slh_dsa_vk) {
             Ok(auth_key) => {
                 // An authorized key on the wrong wire version is refused like
                 // an unknown key, and recorded: it is either a client that has
@@ -1257,7 +1404,7 @@ impl ProxyServer {
                     wire_name(version),
                     peer_addr
                 );
-                Ok(auth_key)
+                Ok(auth_key.clone())
             }
             Err(e) => {
                 audit::log_auth_failure(peer_addr, &e.to_string());
@@ -1290,7 +1437,7 @@ impl ProxyServer {
         // the key, whoever sent it: someone else can use up a 2.1 client's
         // allowance. That is the price of bounding what a 2.1 key can be
         // made to cost the gateway.
-        self.charge_handshake(client_key, peer_addr)?;
+        self.charge_handshake(&client_key, peer_addr)?;
         let client_key_id = client_key.key_id.clone();
         let handshake = ServerHandshake::new().respond(&client_hello, &self.host_key)?;
         write_framed(stream, handshake.server_hello()).await?;
@@ -1300,7 +1447,7 @@ impl ProxyServer {
         );
         let (session, client_falcon_vk) = handshake.into_session(None)?;
         Ok(Established {
-            session,
+            session: LiveSession::Signed(session),
             client_falcon_vk,
             client_key_id,
         })
@@ -1362,7 +1509,7 @@ impl ProxyServer {
         // the key, and before any key is asked of the key manager. A hello
         // with no SAE ID asks for no QKD key and needs no list.
         if !client_hello.client_sae_id.is_empty() {
-            if let Err(e) = check_sae_binding(client_key, &client_hello.client_sae_id) {
+            if let Err(e) = check_sae_binding(&client_key, &client_hello.client_sae_id) {
                 audit::log_auth_failure(peer_addr, &e.to_string());
                 warn!("Rejected client {}: {}", peer_addr, e);
                 return Err(anyhow!("ClientHello refused: {e}"));
@@ -1377,7 +1524,7 @@ impl ProxyServer {
         // so the allowance also bounds the client's share of the replay
         // guard, which all clients depend on.
         match first_sight(&client_hello, &self.replay_guard, Instant::now(), || {
-            self.count_handshake(client_key)
+            self.count_handshake(&client_key.key_id)
         }) {
             Ok(()) => {}
             Err(NotAdmitted::Hello(e)) => {
@@ -1386,7 +1533,7 @@ impl ProxyServer {
                 return Err(anyhow!("ClientHello refused: {e}"));
             }
             Err(NotAdmitted::OverLimit(e)) => {
-                self.handshake_over_limit(client_key, peer_addr, &e);
+                self.handshake_over_limit(&client_key.key_id, peer_addr, &e);
                 return Err(e);
             }
         }
@@ -1446,8 +1593,136 @@ impl ProxyServer {
         );
         let (session, client_falcon_vk) = handshake.into_session()?;
         Ok(Established {
-            session,
+            session: LiveSession::Signed(session),
             client_falcon_vk,
+            client_key_id,
+        })
+    }
+
+    /// Wire 4.0 (`src/handshake4.rs`): judge the hello in the design's order,
+    /// count it against the client's allowance, draw a QKD key if the client
+    /// asked for one, answer, and open the session.
+    ///
+    /// A refusal before the hello's signature has verified is of a stranger
+    /// who may have copied a client's public key: its record names no
+    /// client.
+    async fn handshake_v4(
+        &self,
+        stream: &mut TcpStream,
+        peer_addr: &SocketAddr,
+        hello_bytes: &[u8],
+        keys: &KeyStore,
+    ) -> Result<Established> {
+        // The clients' file as it is in force when this hello arrives: the
+        // whole hello is judged against it, whatever a reload does meanwhile.
+        let authenticator = self.authenticator.now();
+        // The order of the root in force at the same moment.
+        let order = self.orders.now();
+        let gateway = handshake4::Gateway {
+            install_id: keys.install_id(),
+            purpose: handshake4::Purpose::KeyDelivery,
+            registry: authenticator.client_registry(),
+            keys,
+            max_skew_secs: self.config.proxy.hello_max_skew_secs,
+            // No signed policy changes yet: the serial stays 0.
+            policy_serial: 0,
+            order: order.as_ref().as_ref(),
+        };
+        let now = unix_now();
+        // The allowance is the client's, over all its keys. Only a hello
+        // that passed every check is counted: it is signed, fresh and seen
+        // for the first time. And the count and first sight are one step
+        // (`handshake4::Gateway::admit_counted`): a hello over the allowance
+        // is not remembered, so the allowance also bounds the client's share
+        // of the replay guard, which all clients depend on.
+        let counted_as = |key: &crate::policy::ClientKey| format!("client:{}", key.client);
+        let admitted = gateway
+            .admit_counted(
+                hello_bytes,
+                now,
+                &self.replay_guard,
+                Instant::now(),
+                |key| {
+                    let client_key_id = counted_as(key);
+                    self.count_handshake(&client_key_id)
+                        .map_err(|e| (client_key_id, e))
+                },
+            )
+            .map_err(|not_admitted| match not_admitted {
+                handshake4::NotAdmitted::Refused(refusal) => {
+                    let who = if refusal.proves_the_client() {
+                        "a registered client"
+                    } else {
+                        "unauthenticated"
+                    };
+                    let reason = format!("wire {WIRE_4_0}, {who}: {refusal}");
+                    audit::log_auth_failure(peer_addr, &reason);
+                    warn!("Rejected client {}: {}", peer_addr, reason);
+                    anyhow!("ClientHello refused: {refusal}")
+                }
+                // Recorded once the guard's lock is let go.
+                handshake4::NotAdmitted::OverAllowance((client_key_id, e)) => {
+                    self.handshake_over_limit(&client_key_id, peer_addr, &e);
+                    e
+                }
+            })?;
+        let client = admitted.client();
+        let client_key_id = counted_as(client);
+
+        // The SAE ID becomes a path segment of the key manager's URL: one
+        // that is not a plain label refuses the hello, as in 3.2.
+        let sae = admitted.sae_for_qkd().map(str::to_owned);
+        if let Some(sae) = &sae {
+            crate::qkd_client::validate_sae_id(sae)
+                .map_err(|e| anyhow!("ClientHello.client_sae_id refused: {e}"))?;
+        }
+        let qkd = match &sae {
+            Some(sae) => match self.qkd_client.get_key_for_sae(sae, 32).await {
+                Ok(key) => {
+                    audit::log_qkd_key_used(peer_addr, key.key_id());
+                    let key_id = key.key_id().to_string();
+                    Some((key_id, key.into_material()))
+                }
+                Err(e) => {
+                    warn!("QKD unavailable for slave SAE {sae:?} ({e}); negotiating PqcOnly");
+                    self.spawn_key_alarm(peer_addr, &client_key_id, sae, &e);
+                    None
+                }
+            },
+            None => None,
+        };
+        let master_sae_id = self.config.qkd.default_master_sae_id.clone();
+        let answer = admitted.respond(
+            &gateway,
+            now,
+            qkd.as_ref().map(|(key_id, material)| QkdKey {
+                key_id,
+                key: material.as_slice(),
+            }),
+            &master_sae_id,
+        )?;
+        write_frame(stream, &answer.server_hello).await?;
+        info!(
+            "wire {WIRE_4_0} session with {} ({}): suite {}, key_mode={:?}",
+            peer_addr,
+            client_key_id,
+            answer.suite.name(),
+            answer.key_mode
+        );
+        audit::log_session(
+            peer_addr,
+            &client.client,
+            WIRE_4_0,
+            answer.suite.name(),
+            match answer.key_mode {
+                KeyMode::Hybrid => "Hybrid",
+                KeyMode::PqcOnly => "PqcOnly",
+            },
+            (hello_bytes.len(), answer.server_hello.len()),
+        );
+        Ok(Established {
+            session: LiveSession::V4(answer.session()),
+            client_falcon_vk: Vec::new(),
             client_key_id,
         })
     }
@@ -1455,7 +1730,7 @@ impl ProxyServer {
     async fn handle_session(
         &self,
         mut stream: TcpStream,
-        mut session: PqSession,
+        mut session: LiveSession,
         peer_addr: SocketAddr,
         client_key_id: &str,
     ) -> Result<()> {
@@ -1470,9 +1745,13 @@ impl ProxyServer {
                 Err(e) => return Err(e.into()),
             }
             let len = u32::from_be_bytes(len_buf) as usize;
-            if len < MIN_SESSION_FRAME_BYTES {
+            let minimum = match &session {
+                LiveSession::Signed(_) => MIN_SESSION_FRAME_BYTES,
+                LiveSession::V4(_) => FRAME_OVERHEAD,
+            };
+            if len < minimum {
                 return Err(anyhow!(
-                    "Request too small: {len} bytes (minimum {MIN_SESSION_FRAME_BYTES})"
+                    "Request too small: {len} bytes (minimum {minimum})"
                 ));
             }
             if len > MAX_REQUEST_BYTES {
@@ -1484,7 +1763,12 @@ impl ProxyServer {
             // Opens under the client-to-server key and only at the next
             // expected counter: a replayed, reordered or reflected frame ends
             // the connection here, before any key is requested.
-            let request_bytes = session.decrypt_and_verify(&encrypted)?;
+            // In 2.1 and 3.2 the client's signature inside the frame is
+            // checked too; a 4.0 frame carries none.
+            let request_bytes = match &mut session {
+                LiveSession::Signed(session) => session.decrypt_and_verify(&encrypted)?,
+                LiveSession::V4(session) => session.open(&encrypted)?,
+            };
             let request: KeyRequest = bincode::deserialize(&request_bytes)?;
             check_request_labels(&request)?;
 
@@ -1514,10 +1798,21 @@ impl ProxyServer {
                 .process_key_request(request, &peer_addr, client_key_id)
                 .await?;
             let response_bytes = bincode::serialize(&response)?;
-            let encrypted_response =
-                session.sign_and_encrypt(&response_bytes, self.host_key.falcon_signing_key())?;
+            let (delivered_id, delivered_len) = (response.key_id.clone(), response.key_data.len());
+            let encrypted_response = match &mut session {
+                LiveSession::Signed(session) => {
+                    session.sign_and_encrypt(&response_bytes, self.host_key.falcon_signing_key())?
+                }
+                LiveSession::V4(session) => session.seal(&response_bytes)?,
+            };
 
             write_frame(&mut stream, &encrypted_response).await?;
+            audit::log_key_delivered(
+                &peer_addr,
+                &delivered_id,
+                delivered_len,
+                encrypted_response.len(),
+            );
         }
         Ok(())
     }
@@ -1550,12 +1845,7 @@ impl ProxyServer {
         Ok(KeyResponse {
             key_id,
             key_data: qkd_key.into_material().to_vec(),
-            metadata: KeyMetadata {
-                algorithm: "QKD-BB84".to_string(),
-                created_at: chrono::Utc::now().timestamp(),
-                expires_at: None,
-                qkd_enhanced: true,
-            },
+            metadata: key_metadata(&self.config.qkd, chrono::Utc::now().timestamp()),
         })
     }
 }
@@ -1774,7 +2064,8 @@ mod tests {
         assert_eq!(handshake_for_version("2.1").unwrap(), HandshakeVersion::V2);
         assert_eq!(handshake_for_version("3.2").unwrap(), HandshakeVersion::V3);
         for old in [
-            "2.0", "3.0", "3.1", "2.", "3.", "3.2.0", "4.0", "relay-4", "",
+            "2.0", "3.0", "3.1", "2.", "3.", "3.2.0", "4.0", "relay-4", "relay-5", "relay-6",
+            "relay-7", "",
         ] {
             let err = handshake_for_version(old).unwrap_err();
             assert!(
@@ -1977,13 +2268,44 @@ mod tests {
         hello
     }
 
-    /// A small guard, built the way the gateway builds its own, for the
+    /// Each gateway signature goes through `crate::signing::sign` under the
+    /// site that names it on a fault.
+    #[test]
+    fn each_gateway_signature_names_its_site_at_the_chokepoint() {
+        use crate::signing::sites;
+        let host_key = PqKeyExchange::new().unwrap();
+        let client_id = PqKeyExchange::new().unwrap();
+
+        let client_kem = EphemeralKemKey::new().unwrap();
+        let hello = ClientHello {
+            version: PROTOCOL_VERSION.to_string(),
+            client_random: random_bytes::<32>(),
+            kem_ek: client_kem.ek_bytes.clone(),
+            falcon_vk: client_id.falcon_pk_bytes().to_vec(),
+            slh_dsa_vk: client_id.slh_dsa_pk_bytes().to_vec(),
+            requested_key_size: 32,
+        };
+        let (_, s) = sites::during(|| ServerHandshake::new().respond(&hello, &host_key).unwrap());
+        assert_eq!(s, vec![SignSite::GatewayV2Transcript]);
+
+        let client_kem = EphemeralKemKey::new().unwrap();
+        let (hello_v3, s) = sites::during(|| v3_hello(&client_kem, &client_id));
+        assert_eq!(s, vec![SignSite::GatewayClientHello]);
+        let (_, s) = sites::during(|| {
+            ServerHandshake::new()
+                .respond_v3(&hello_v3, &host_key, None, "master-sae")
+                .unwrap()
+        });
+        assert_eq!(s, vec![SignSite::GatewayV3Transcript]);
+    }
+
+    /// A small guard, built the way `ProxyServer::new` builds it, for the
     /// 120 s default skew.
     fn guard(max_entries: usize) -> Mutex<ReplayGuard> {
         guard_for_skew(120, max_entries)
     }
 
-    /// A guard built the way the gateway builds its own, for `skew`.
+    /// A guard built the way `ProxyServer::new` builds it for `skew`.
     fn guard_for_skew(skew: u64, max_entries: usize) -> Mutex<ReplayGuard> {
         Mutex::new(ReplayGuard::for_skew(skew, max_entries))
     }
@@ -2416,5 +2738,95 @@ mod tests {
         let p3: VersionPeek = bincode::deserialize(&v3_bytes).unwrap();
         assert!(p2.version.starts_with("2."));
         assert!(p3.version.starts_with("3."));
+    }
+}
+
+#[cfg(test)]
+mod key_label_tests {
+    use super::*;
+    use crate::config::Config;
+
+    #[test]
+    fn a_key_names_no_protocol_the_gateway_cannot_know() {
+        let config = Config::default();
+        let m = key_metadata(&config.qkd, 1_700_000_000);
+        assert_eq!(m.algorithm, "key-manager");
+        assert!(!m.qkd_enhanced);
+        assert_eq!(m.created_at, 1_700_000_000);
+        assert_eq!(m.expires_at, None);
+    }
+
+    #[test]
+    fn a_key_carries_what_the_operator_declared_and_nothing_inferred() {
+        let mut config = Config::default();
+        config.qkd.declared_key_source = Some("QKD system of site 102".to_string());
+        // A label alone does not make a key a QKD key.
+        let m = key_metadata(&config.qkd, 0);
+        assert_eq!(m.algorithm, "QKD system of site 102");
+        assert!(!m.qkd_enhanced);
+        config.qkd.declared_qkd = true;
+        let m = key_metadata(&config.qkd, 0);
+        assert_eq!(m.algorithm, "QKD system of site 102");
+        assert!(m.qkd_enhanced);
+        // And the declaration alone invents no label.
+        config.qkd.declared_key_source = None;
+        let m = key_metadata(&config.qkd, 0);
+        assert_eq!(m.algorithm, "key-manager");
+        assert!(m.qkd_enhanced);
+    }
+
+    #[test]
+    fn a_response_keeps_its_fields_and_their_order() {
+        // The encoding has no field names: a client of an earlier build
+        // reads the same four fields in the same order, with new values.
+        let config = Config::default();
+        let response = KeyResponse {
+            key_id: "k-1".to_string(),
+            key_data: vec![1, 2, 3],
+            metadata: key_metadata(&config.qkd, 7),
+        };
+        let bytes = bincode::serialize(&response).unwrap();
+        let before = KeyResponse {
+            key_id: "k-1".to_string(),
+            key_data: vec![1, 2, 3],
+            metadata: KeyMetadata {
+                algorithm: "key-manager".to_string(),
+                created_at: 7,
+                expires_at: None,
+                qkd_enhanced: false,
+            },
+        };
+        assert_eq!(bytes, bincode::serialize(&before).unwrap());
+        let back: KeyResponse = bincode::deserialize(&bytes).unwrap();
+        assert_eq!(back.key_id, "k-1");
+        assert_eq!(back.key_data, [1, 2, 3]);
+        assert_eq!(back.metadata.algorithm, "key-manager");
+        assert!(!back.metadata.qkd_enhanced);
+    }
+
+    /// No test can watch `process_key_request` without a key manager, so
+    /// this one reads it: the response's metadata comes from
+    /// [`key_metadata`], and nothing in this file's code writes a protocol
+    /// name on a key.
+    #[test]
+    fn the_key_request_takes_its_label_from_the_settings() {
+        let source = include_str!("proxy.rs");
+        let start = source
+            .find("async fn process_key_request(")
+            .expect("process_key_request");
+        let body = &source[start..];
+        let body = &body[..body.find("\n    }\n").expect("its end")];
+        assert!(body.contains("metadata: key_metadata(&self.config.qkd,"));
+        assert!(!body.contains("KeyMetadata {"));
+        let code_only: String = source
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let name = ["QKD", "BB84"].join("-");
+        assert!(
+            !code_only.contains(&name),
+            "a protocol name is written in code"
+        );
     }
 }

@@ -37,6 +37,7 @@ We follow coordinated disclosure. Because PQTG addresses a known class of vulner
 
 | Version | Supported | Notes |
 |---|---|---|
+| 4.0.x | Yes | Gateway wire `3.2`; `4.0` and `2.1` only where the operator switches them on; relay `relay-7`. Uses `paraxiom-pqc` 0.3.5. |
 | 3.1.3 | Yes | Same as 3.1.2, with `paraxiom-pqc` 0.3.4. |
 | 3.1.2 | Yes | Gateway wire `3.2`, and `2.1` only where the operator switches it on; relay `relay-4`. Uses `paraxiom-pqc` 0.3. |
 | 3.1.1 | Yes, until 3.1.2 is in place | Same code; dependencies with 12 advisories (`CHANGELOG.md`, 3.1.2). |
@@ -70,18 +71,25 @@ are affected by the same nonce reuse as 2.0.0.
 
 ## Lean models
 
-`lean/` holds 111 Lean 4 theorem declarations about abstract models of the
-protocol: parameter sizes, handshake structure, session framing, key mixing,
-ETSI 014 handling and authentication. They rest on one declared axiom
-(`kem_correctness_abstract` in `Handshake.lean`) and contain no `sorry`. They
-are not linked to the Rust code, do not prove the security of the
-cryptographic schemes, and do not cover the per-direction session keys of
-3.0.0. They were not built for this release.
+`lean/` holds Lean 4 theorems of two kinds; `lean/README.md` lists them file
+by file. Size checks (113 theorems) are arithmetic on constants copied by
+hand: parameter sizes, message sizes, session framing, ETSI 014 limits.
+Model properties state what holds for every input of a small model: the
+record layer with its per-direction keys, the suite rules, the transcript
+encoding, the hello replay guard, the key schedule against a symbolic
+attacker, and agreement on the signed fields of the handshake.
+
+No file declares an axiom and none contains `sorry`; the build checks this
+for every theorem (`lean/Audit.lean`). The axiom `kem_correctness_abstract`,
+which earlier versions of this file reported, was removed on 2026-11-11: it
+assumed what it concluded. The theorems are not linked to the Rust code and
+do not prove the security of the cryptographic schemes. They were last
+built on 2026-11-11 (`sh lean/check.sh`).
 
 ## Known limitations
 
-- Early-stage software despite the 3.x version number: the major version counts wire breaks, not maturity. Use with appropriate caution for production QKD links
-- Not yet externally audited
+- Ready for evaluation and pilots; run a pilot on your own link before production. What has been tested and checked, and what has not been done, is in `docs/ASSURANCE-STATUS-2026-11-12.md`
+- Protects a link, not the systems at its ends: an attacker who already controls an endpoint, or holds an authorized client's key, is not stopped by PQTG
 - Assumes trusted QKD hardware upstream; PQTG secures key delivery (the ETSI GS QKD 014 interface). It does not touch the quantum channel, nor the classical channel the two QKD units use between themselves
 
 ## Advisories

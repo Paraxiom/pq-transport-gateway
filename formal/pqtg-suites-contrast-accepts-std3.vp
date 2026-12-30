@@ -1,0 +1,85 @@
+// CONTRAST MODEL, not the default: a peer whose policy also lists the
+// lighter standard suite
+// ---------------------------------------------------------------------------
+// What happens if a client's policy for the server lists the lighter suite
+// (ML-KEM-768 with ML-DSA-65) next to the default one, and ML-DSA-65 is
+// broken. An attacker in the middle then answers with the lighter suite, so
+// the path that matters is the lighter one: the client verifies the
+// transcript with the server's ML-DSA-65 key and the ML-DSA-65 algorithm id.
+// The attacker knows that signing key.
+//
+// Expected: server authentication FAILS and the client's session key is
+// lost. This is why the default policy lists the category 5 suite alone, and
+// why src/suite.rs says of a policy that lists both that it is only as
+// strong as the lighter one.
+//
+// A symbolic model has no parameter sets: this is the model of
+// formal/pqtg-suites-contrast-accepts-compact.vp with the second identity
+// read as the lighter suite's.
+
+attacker[active]
+
+principal Server[
+    knows public alg_mldsa87
+    knows public alg_mldsa65
+    knows public dom_hello
+    knows public dom_transcript
+    knows public offer
+    knows public chosen
+    knows private qkd_key
+    knows private server_sk_std5
+    server_pk_std5 = PUBKEY(server_sk_std5)
+    knows private server_sk_std3
+    server_pk_std3 = PUBKEY(server_sk_std3)
+    leaks server_sk_std3
+    leaks qkd_key
+    generates server_random
+]
+
+principal Client[
+    knows public alg_mldsa87
+    knows public alg_mldsa65
+    knows public dom_hello
+    knows public dom_transcript
+    knows public offer
+    knows public chosen
+    knows private qkd_key
+    knows private client_sk_std5
+    client_pk_std5 = PUBKEY(client_sk_std5)
+    generates client_random
+    generates kem_sk
+    kem_ek = PUBKEY(kem_sk)
+    hello_sig = SIGN(client_sk_std5, HASH(alg_mldsa87, dom_hello, HASH(client_random, kem_ek, offer)))
+]
+
+Server -> Client: [server_pk_std5]
+Server -> Client: [server_pk_std3]
+Client -> Server: [client_pk_std5]
+Client -> Server: client_random, kem_ek, hello_sig
+
+principal Server[
+    _ = SIGNVERIF(client_pk_std5, HASH(alg_mldsa87, dom_hello, HASH(client_random, kem_ek, offer)), hello_sig)?
+    generates kem_r
+    kem_ss, kem_ct = KEM_ENCAP(kem_ek, kem_r)
+    transcript_s = HASH(HASH(client_random, server_random, kem_ek, server_pk_std3, kem_ct), offer, chosen, hello_sig)
+    transcript_sig = SIGN(server_sk_std3, HASH(alg_mldsa65, dom_transcript, transcript_s))
+    mixed_s = HASH(qkd_key, kem_ss)
+    session_key_s = HASH(mixed_s, transcript_s)
+]
+
+Server -> Client: server_random, kem_ct, transcript_sig
+
+principal Client[
+    kem_ss_c = KEM_DECAP(kem_sk, kem_ct)
+    transcript_c = HASH(HASH(client_random, server_random, kem_ek, server_pk_std3, kem_ct), offer, chosen, hello_sig)
+    _ = SIGNVERIF(server_pk_std3, HASH(alg_mldsa65, dom_transcript, transcript_c), transcript_sig)?
+    mixed_c = HASH(qkd_key, kem_ss_c)
+    session_key_c = HASH(mixed_c, transcript_c)
+]
+
+queries[
+    confidentiality? session_key_s
+    confidentiality? session_key_c
+    authentication? Server -> Client: transcript_sig
+    authentication? Client -> Server: hello_sig
+]

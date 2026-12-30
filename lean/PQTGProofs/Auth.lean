@@ -1,12 +1,16 @@
 /-
   PQTGProofs.Auth
 
-  Authorized-keys file format conformance (dual-algorithm: Falcon + SLH-DSA).
+  Size checks for the authorized-keys file format (Falcon + SLH-DSA keys).
 
-  Scope: byte-level structural lemmas for the `authorized_keys` line format
-  parsed by `auth.rs`. Does NOT prove anything about the security of the
-  dual-algorithm composition; that depends on Falcon EUF-CMA and SLH-DSA
-  EUF-CMA, both inherited from their respective standards.
+  Scope: constants and arithmetic for the `authorized_keys` line format
+  parsed by `auth.rs`. Nothing here is a security property.
+
+  A line holds two keys, and the gateway matches both against its list. Only
+  the Falcon-512 key signs anything in a handshake; the SLH-DSA key is
+  matched and signs nothing (README, "Standards status"). So authentication
+  rests on Falcon-512 alone. Two theorem names said otherwise and were
+  changed on 2026-11-11: `auth_requires_both_keys`, `dual_algorithm_security`.
 
   Mirrors: src/auth.rs (FALCON_VK_LEN = 897, SLH_DSA_VK_LEN = 32,
                        algorithm = "falcon512+slh-dsa-shake128f").
@@ -33,7 +37,7 @@ def max_connections : ℕ := 100
 /-- Algorithm string: "falcon512+slh-dsa-shake128f" = 27 characters. -/
 def algorithm_string_len : ℕ := 27
 
-/-! ## Parameter conformance lemmas -/
+/-! ## Size checks -/
 
 /-- Combined PK: falcon_pk(897) + sphincs_pk(32) = 929 bytes. -/
 theorem combined_pk_size_eq :
@@ -49,9 +53,10 @@ theorem base64_encoded_pk_size :
 /-- Algorithm identifier: "falcon512+slh-dsa-shake128f" = 27 characters. -/
 theorem algorithm_string : algorithm_string_len = 27 := by rfl
 
-/-- Dual-algorithm verification: both Falcon AND SLH-DSA must verify.
-    Modeled: combined_pk contains material from both schemes. -/
-theorem auth_requires_both_keys :
+/-- The combined key is the two keys one after the other: 897 + 32 bytes.
+    A size only. It does not say that both keys are used to verify: in a
+    handshake only the Falcon-512 key is. -/
+theorem combined_pk_size_is_sum :
     combined_pk_size = falcon_pk_size + sphincs_pk_size := by
   norm_num [combined_pk_size, falcon_pk_size, sphincs_pk_size]
 
@@ -66,18 +71,18 @@ theorem sphincs_pk_offset : falcon_pk_size = 897 := by
 /-- Max concurrent connections = 100. -/
 theorem max_connections_eq : max_connections = 100 := by rfl
 
-/-- Wildcard "*" grants all permissions.
-    Modeled: the wildcard is a single character. -/
-theorem permission_wildcard : String.length "*" = 1 := by native_decide
+/-- The wildcard `*` is one character. A length only: it does not model
+    what the wildcard grants. -/
+theorem permission_wildcard_length : String.length "*" = 1 := by decide
 
-/-- Private key file permissions: owner read-write only (0o600 = 384 decimal).
-    Modeled: 6 × 64 = 384. -/
-theorem key_file_permissions : 6 * 64 = 384 := by norm_num
+/-- Octal 600 (owner read and write) is 384 in decimal. Arithmetic only: it
+    does not check the mode of any file. -/
+theorem octal_600_eq_384 : 6 * 64 = 384 := by norm_num
 
-/-- Dual-algorithm security: attacker must break BOTH Falcon AND SLH-DSA.
-    Since SLH-DSA is hash-based and Falcon is lattice-based, the security
-    floor is min(lattice, hash) under the independent-failure assumption.
-    Both provide ≥ 128-bit PQ security. -/
-theorem dual_algorithm_security : min 128 128 = 128 := by norm_num
+/-- The smaller of 128 and 128 is 128. Arithmetic only. The earlier name and
+    comment claimed that an attacker must break both Falcon and SLH-DSA. That
+    is not what the gateway does: no handshake verifies an SLH-DSA
+    signature. -/
+theorem min_128_128 : min 128 128 = 128 := by norm_num
 
 end PQTGProofs.Auth

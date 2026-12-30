@@ -1,9 +1,13 @@
 //! Configuration management for PQ-QKD-Proxy
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use crate::physical_pad::{PadSide, PhysicalPad};
+use crate::relay::PhysicalKeyPolicy;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Config {
@@ -85,6 +89,10 @@ pub struct ProxyConfig {
 /// The wire versions a gateway can be told to accept (`proxy.versions`).
 pub const WIRE_3_2: &str = "3.2";
 pub const WIRE_2_1: &str = "2.1";
+/// Wire 4.0 (`src/wire4.rs`): off unless the list names it, and a gateway
+/// that lists it takes its handshake keys from the key store
+/// (`security.key_store`).
+pub const WIRE_4_0: &str = "4.0";
 
 impl ProxyConfig {
     /// Is this wire version switched on at this gateway?
@@ -105,10 +113,11 @@ impl ProxyConfig {
             );
         }
         for (i, v) in self.versions.iter().enumerate() {
-            if v != WIRE_3_2 && v != WIRE_2_1 {
+            if v != WIRE_3_2 && v != WIRE_2_1 && v != WIRE_4_0 {
                 anyhow::bail!(
                     "proxy.versions: {v:?} is not a wire version this gateway speaks \
-                     (\"{WIRE_3_2}\", and \"{WIRE_2_1}\" for clients that cannot move yet)"
+                     (\"{WIRE_3_2}\", \"{WIRE_4_0}\", and \"{WIRE_2_1}\" for clients that cannot move \
+                     yet)"
                 );
             }
             if self.versions[..i].contains(v) {
@@ -191,6 +200,49 @@ pub struct QkdConfig {
     /// validation on that very link by default.
     #[serde(default = "default_tls_verify")]
     pub tls_verify: bool,
+
+    /// What the operator declares the key manager to be, written as the
+    /// `algorithm` of every key the gateway hands out, for example
+    /// `"QKD system of site 102"`. The gateway cannot check it: it relays
+    /// keys from the key manager it was pointed at and knows nothing of how
+    /// they were made. Left out, the label is [`UNDECLARED_KEY_SOURCE`].
+    /// 1 to 64 printable ASCII characters.
+    #[serde(default)]
+    pub declared_key_source: Option<String>,
+
+    /// Whether the operator declares that the key manager is a QKD system.
+    /// It is the `qkd_enhanced` of every key the gateway hands out, and it
+    /// is the operator's word, not something the gateway verified. `false`
+    /// unless the operator says otherwise: a bench stand-in that serves
+    /// random numbers is not QKD.
+    #[serde(default)]
+    pub declared_qkd: bool,
+}
+
+/// The label of a key whose source the operator did not declare: all the
+/// gateway knows is that the key came from its key manager.
+pub const UNDECLARED_KEY_SOURCE: &str = "key-manager";
+
+/// The longest `qkd.declared_key_source`, in bytes.
+pub const MAX_DECLARED_KEY_SOURCE: usize = 64;
+
+/// `qkd.declared_key_source` is 1 to 64 printable ASCII characters, with a
+/// character that is not a space at each end: it is shown to people, in a
+/// client's output and in documents, and is written one way.
+pub fn check_declared_key_source(label: &str) -> Result<()> {
+    if label.is_empty() || label.len() > MAX_DECLARED_KEY_SOURCE {
+        bail!(
+            "qkd.declared_key_source is {} bytes long (1 to {MAX_DECLARED_KEY_SOURCE})",
+            label.len()
+        );
+    }
+    if !label.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+        bail!("qkd.declared_key_source must be printable ASCII");
+    }
+    if label.starts_with(' ') || label.ends_with(' ') {
+        bail!("qkd.declared_key_source must not start or end with a space");
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -209,6 +261,36 @@ pub struct SecurityConfig {
     /// Path to proxy's private key
     pub proxy_private_key: String,
 
+    /// The key store folder (`src/keystore.rs`): one key per file, each with
+    /// its role. Optional, and nothing is read from it unless it is set. The
+    /// key commands of the command line make it and fill it
+    /// (`src/keycli.rs`). When it is set, the gateway opens it at start and
+    /// signs its audit log with the folder's audit key (`src/audit.rs`); the
+    /// gateway and the relay still load `proxy_private_key` for their
+    /// handshakes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_store: Option<String>,
+
+    /// The root whose orders this gateway obeys (`src/suite_order.rs`): the
+    /// path of a file that holds the root's HSS public key (LMS, RFC 8554)
+    /// in hexadecimal. An order says which suite to move to and which
+    /// suites are refused from when. Optional: a gateway without it obeys
+    /// no order. It goes with `suite_order` and needs `key_store`, whose
+    /// install identifier says which gateway this is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suite_order_root: Option<String>,
+
+    /// The file an order of the root arrives in. It is read at the start
+    /// and at each SIGHUP; it need not exist until the first order comes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suite_order: Option<String>,
+
+    /// Where the gateway remembers the last order it obeyed, so that an
+    /// older one is not put back. Without it: the path of `suite_order`
+    /// with `.obeyed` added.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suite_order_obeyed: Option<String>,
+
     /// Path to proxy's certificate
     pub proxy_certificate: String,
 
@@ -222,7 +304,9 @@ pub struct SecurityConfig {
 
     /// Write a signed checkpoint after this many audit events, or sooner when
     /// `audit_checkpoint_secs` elapses (see `src/audit.rs`). Each checkpoint
-    /// line carries a ~17 KB SLH-DSA-Shake128f signature (~23 KB as base64).
+    /// line carries a ~17 KB SLH-DSA-Shake128f signature (~23 KB as base64),
+    /// or, when the key store's audit key signs, a 29,792-byte
+    /// SLH-DSA-SHAKE-256s signature (about 40 KB as base64).
     #[serde(default = "default_audit_checkpoint_events")]
     pub audit_checkpoint_events: u64,
 
@@ -234,6 +318,55 @@ pub struct SecurityConfig {
     /// Key rotation interval in hours
     #[serde(default = "default_key_rotation_hours")]
     pub key_rotation_hours: u64,
+}
+
+impl SecurityConfig {
+    /// The three paths of the suite orders (`src/suite_order.rs`), when the
+    /// gateway obeys the orders of a root: the root's public key, the order
+    /// file, and where the last order obeyed is remembered. `None` when no
+    /// root is named.
+    pub fn suite_order_paths(&self) -> Option<(String, String, String)> {
+        let root = self.suite_order_root.clone()?;
+        let order = self.suite_order.clone()?;
+        let obeyed = self
+            .suite_order_obeyed
+            .clone()
+            .unwrap_or_else(|| format!("{order}.obeyed"));
+        Some((root, order, obeyed))
+    }
+
+    fn validate_suite_order(&self) -> Result<()> {
+        let named = |value: &Option<String>| value.as_deref().is_some_and(|v| !v.trim().is_empty());
+        match (named(&self.suite_order_root), named(&self.suite_order)) {
+            (false, false) => {
+                if named(&self.suite_order_obeyed) {
+                    anyhow::bail!(
+                        "security.suite_order_obeyed is set and no root is named: set \
+                         suite_order_root and suite_order with it, or take it out"
+                    );
+                }
+                Ok(())
+            }
+            (true, false) => anyhow::bail!(
+                "security.suite_order_root names a root and suite_order names no file for its \
+                 orders to arrive in: set both, or neither"
+            ),
+            (false, true) => anyhow::bail!(
+                "security.suite_order names an order file and suite_order_root names no root to \
+                 verify it under: an order nobody verifies is not obeyed. Set both, or neither"
+            ),
+            (true, true) => {
+                if !named(&self.key_store) {
+                    anyhow::bail!(
+                        "security.suite_order_root is set and the configuration names no key \
+                         store: an order says which gateway it is for by the install identifier \
+                         of the key store (security.key_store)"
+                    );
+                }
+                Ok(())
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -310,11 +443,119 @@ pub struct RelayConfig {
     #[serde(default)]
     pub allow_any_client: bool,
     /// Server mode: how many handshakes one client is admitted with in any
-    /// minute. A client is a fingerprint of `authorized_clients`, or a source
-    /// address where `allow_any_client` is set. Default 600: a bound on
-    /// abuse, far above what a client that redials needs.
+    /// minute. A client is a fingerprint of `authorized_clients`, a source
+    /// address where `allow_any_client` is set, or under wire 4.0 a client
+    /// of the clients' file. Default 600: a bound on abuse, far above what a
+    /// client that redials needs.
     #[serde(default = "default_relay_client_handshakes_per_minute")]
     pub client_handshakes_per_minute: u32,
+    /// How long, in milliseconds, every COMMIT position takes at each end,
+    /// whatever the work there: drawing or taking a physical key, ML-KEM,
+    /// sealing and opening (`relay::CommitWindow`, `docs/THREAT-MODEL.md`
+    /// T14). Default 100, about ten times the slowest draw seen on the bench
+    /// boards. At most two COMMIT positions have their window open at once
+    /// in all of this relay's sessions (`relay::DEFAULT_COMMIT_SLOTS`), so a
+    /// burst of sessions opening at once takes about one window per session.
+    /// Work that takes longer than the window shows in the timing, rounded up
+    /// to whole windows; it is counted and logged at WARN. 0 holds nothing,
+    /// which leaves the timing open, and is meant for tests (WARN at
+    /// startup). At most 10,000.
+    #[serde(default = "default_commit_window_ms")]
+    pub commit_window_ms: u64,
+    /// `[relay.physical]`: feed the relay ratchet with keys from a pad file,
+    /// a bench stand-in for a physical link (`docs/PHYSICAL-PAD.md`).
+    /// Absent: no physical keys, the behaviour from before this table
+    /// existed.
+    #[serde(default)]
+    pub physical: Option<PhysicalConfig>,
+    /// The handshake a tunnel opens under: `"relay-7"` (the default: the
+    /// identity of two keys, Falcon-512 and ML-KEM-768, with `pin` and
+    /// `authorized_clients`) or `"4.0"`, the handshake of key delivery
+    /// (`src/handshake4.rs`), with its suites, its named clients and its
+    /// pins. Both ends say the same: a server answers one handshake only.
+    ///
+    /// With `"4.0"`, a server signs with the `gateway-handshake` keys of
+    /// `security.key_store` and lets in the clients of
+    /// `security.authorized_keys` whose line says `tunnel=yes`; a client
+    /// reads `client_settings`. `pin`, `allow_unpinned`,
+    /// `authorized_clients`, `allow_any_client`, `remote` and
+    /// `[relay.physical]` then have no meaning and are refused.
+    #[serde(default = "default_relay_handshake")]
+    pub handshake: String,
+    /// Client mode with `handshake = "4.0"`: the settings file of the
+    /// client, the one `--fetch-keys` takes (`src/client4.rs`): `gateway`
+    /// (the relay server's address), `target` (that gateway's install
+    /// identifier), `pins`, `key_store`, `suites`, and `serial_file` if
+    /// wanted. It names no `sae_id` and no `[key_manager]`: a tunnel's
+    /// handshake takes no key from a key manager yet.
+    #[serde(default)]
+    pub client_settings: Option<String>,
+    /// Client mode with `handshake = "4.0"`: this client answers the
+    /// server's asks to move an open tunnel to another of the suites its
+    /// settings list (`src/tunnel_switch.rs`), and says so in the hello
+    /// that opens each tunnel. Default false, and to be set only once the
+    /// server runs a version that knows such a hello: one from before it
+    /// refuses the hello, and no tunnel opens. A server has nothing to
+    /// set: it answers both kinds of client.
+    #[serde(default)]
+    pub answer_switch: bool,
+}
+
+/// `[relay.physical]`: where this relay takes physical keys from, and what it
+/// insists on. A pad is one link with one peer, so a server with a pad must
+/// admit exactly one client and a client with a pad must pin its server.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PhysicalConfig {
+    /// The pad file, written by `pq-qkd-proxy --generate-pad` and copied to
+    /// both ends of the link. Read and written: each key is erased from it
+    /// as it is used. No permissions for group or others (0o600 or
+    /// stricter), and in use by no other relay process.
+    pub pad: PathBuf,
+    /// This end of the link: `"a"` or `"b"`. The other end takes the other
+    /// side.
+    pub side: String,
+    /// `"required"` or `"preferred"` (`docs/KEY-SCHEDULE.md` §6). Nothing on
+    /// the wire negotiates it, so both ends must say the same.
+    pub policy: String,
+    /// How many of this side's keys to keep drawn ahead, erased on disk and
+    /// held in memory, so that drawing one at a COMMIT does no disk work
+    /// while the pool holds a key; the first draw after a start, and any
+    /// while the pool is empty, still reads, erases and flushes its slot
+    /// (`docs/PHYSICAL-PAD.md`). Default 4; 0 keeps no pool; at most 64. Up
+    /// to this many keys are lost each time the relay stops: erased, never
+    /// used, never reused.
+    #[serde(default = "default_ready_keys")]
+    pub ready_keys: usize,
+}
+
+fn default_ready_keys() -> usize {
+    crate::physical_pad::DEFAULT_READY_KEYS
+}
+
+fn default_commit_window_ms() -> u64 {
+    crate::relay::DEFAULT_COMMIT_WINDOW.as_millis() as u64
+}
+
+impl PhysicalConfig {
+    pub fn side(&self) -> Result<PadSide> {
+        PadSide::parse(&self.side).map_err(|_| {
+            anyhow::anyhow!(
+                "relay.physical.side must be \"a\" or \"b\", got {:?}",
+                self.side
+            )
+        })
+    }
+
+    pub fn policy(&self) -> Result<PhysicalKeyPolicy> {
+        match self.policy.as_str() {
+            "required" => Ok(PhysicalKeyPolicy::Required),
+            "preferred" => Ok(PhysicalKeyPolicy::Preferred),
+            other => anyhow::bail!(
+                "relay.physical.policy must be \"required\" or \"preferred\", got {other:?}"
+            ),
+        }
+    }
 }
 
 fn default_relay_mode() -> String {
@@ -327,6 +568,10 @@ fn default_relay_max_connections() -> usize {
 
 fn default_relay_client_handshakes_per_minute() -> u32 {
     crate::relay::DEFAULT_CLIENT_HANDSHAKES_PER_MINUTE
+}
+
+fn default_relay_handshake() -> String {
+    crate::relay::RELAY_VERSION.to_string()
 }
 
 impl Default for RelayConfig {
@@ -343,6 +588,11 @@ impl Default for RelayConfig {
             authorized_clients: Vec::new(),
             allow_any_client: false,
             client_handshakes_per_minute: default_relay_client_handshakes_per_minute(),
+            commit_window_ms: default_commit_window_ms(),
+            physical: None,
+            handshake: default_relay_handshake(),
+            client_settings: None,
+            answer_switch: false,
         }
     }
 }
@@ -350,6 +600,87 @@ impl Default for RelayConfig {
 impl RelayConfig {
     pub fn is_enabled(&self) -> bool {
         self.mode != "off"
+    }
+
+    /// Whether tunnels open under wire 4.0 (`handshake = "4.0"`) and not
+    /// under `relay-7`. Any other name is refused.
+    pub fn wire4(&self) -> Result<bool> {
+        match self.handshake.as_str() {
+            crate::relay::RELAY_VERSION => Ok(false),
+            crate::wire4::WIRE_4_0 => Ok(true),
+            other => anyhow::bail!(
+                "relay.handshake must be {:?} or {:?}, got {other:?}",
+                crate::relay::RELAY_VERSION,
+                crate::wire4::WIRE_4_0
+            ),
+        }
+    }
+
+    /// The settings of a client whose tunnels open under wire 4.0: the
+    /// file `client_settings` names, read as `--fetch-keys` reads it.
+    /// Refused: no `client_settings`, a file that does not read, and one
+    /// that asks for a key from a key manager.
+    pub fn tunnel_settings(&self) -> Result<crate::client4::ClientSettings> {
+        let path = self.client_settings.as_deref().ok_or_else(|| {
+            anyhow::anyhow!(
+                "relay.mode = \"client\" with relay.handshake = \"4.0\" requires \
+                 relay.client_settings, the client's settings file (the one --fetch-keys takes)"
+            )
+        })?;
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("reading relay.client_settings, {path}"))?;
+        let settings = crate::client4::ClientSettings::parse(&text)
+            .with_context(|| format!("relay.client_settings, {path}"))?;
+        if !settings.sae_id.is_empty() || settings.key_manager.is_some() {
+            anyhow::bail!(
+                "relay.client_settings, {path}: a tunnel's handshake takes no key from a key \
+                 manager yet, so its settings name no sae_id and no [key_manager]"
+            );
+        }
+        Ok(settings)
+    }
+
+    /// What `handshake = "4.0"` leaves no meaning to, in the mode at hand:
+    /// each is refused by name, so that none is believed to be in force.
+    fn refuse_what_wire4_replaces(&self) -> Result<()> {
+        let said = |name: &str, instead: &str| {
+            anyhow::anyhow!("relay.{name} has no meaning with relay.handshake = \"4.0\": {instead}")
+        };
+        if self.physical.is_some() {
+            return Err(said(
+                "physical",
+                "a tunnel under wire 4.0 takes no physical keys yet",
+            ));
+        }
+        match self.mode.as_str() {
+            "server" => {
+                const CLIENTS: &str = "the clients are those of security.authorized_keys whose \
+                                       line says tunnel=yes";
+                if !self.authorized_clients.is_empty() {
+                    return Err(said("authorized_clients", CLIENTS));
+                }
+                if self.allow_any_client {
+                    return Err(said("allow_any_client", CLIENTS));
+                }
+            }
+            "client" => {
+                const PINS: &str = "the server's keys are pinned in relay.client_settings";
+                if self.pin.is_some() {
+                    return Err(said("pin", PINS));
+                }
+                if self.allow_unpinned {
+                    return Err(said("allow_unpinned", PINS));
+                }
+                if self.remote.is_some() {
+                    return Err(said(
+                        "remote",
+                        "the server's address is gateway in relay.client_settings",
+                    ));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// The client policy for server mode. A non-empty allow-list always wins;
@@ -398,20 +729,103 @@ impl RelayConfig {
         }
     }
 
+    /// The pad and policy of `[relay.physical]`, or `None` when the table is
+    /// absent. Opens the pad, which checks the file (readable and writable,
+    /// no permissions for group or others, a valid header, not locked by
+    /// another relay process) and takes its lock for as long as the returned
+    /// pad lives. The lock is advisory: it keeps out other relays, not other
+    /// programs.
+    ///
+    /// A pad is one link with one peer, so it is refused on a server that
+    /// could admit more than one client (`allow_any_client`, or more than one
+    /// entry in `authorized_clients`) and on a client that could reach
+    /// another server (`allow_unpinned`): a stranger completing the handshake
+    /// would spend keys from the link, and could make this end erase the
+    /// peer's.
+    pub fn physical_keys(&self) -> Result<Option<(Arc<PhysicalPad>, PhysicalKeyPolicy)>> {
+        let Some(physical) = &self.physical else {
+            return Ok(None);
+        };
+        match self.mode.as_str() {
+            "server" => {
+                if self.allow_any_client {
+                    anyhow::bail!(
+                        "relay.physical cannot be used with relay.allow_any_client: a pad is one \
+                         link with one peer, so the server must admit exactly one client \
+                         (relay.authorized_clients with a single entry)"
+                    );
+                }
+                if self.authorized_clients.len() > 1 {
+                    anyhow::bail!(
+                        "relay.physical needs exactly one entry in relay.authorized_clients, \
+                         found {}: a pad is one link with one peer",
+                        self.authorized_clients.len()
+                    );
+                }
+            }
+            "client" => {
+                if self.allow_unpinned {
+                    anyhow::bail!(
+                        "relay.physical cannot be used with relay.allow_unpinned: a pad is one \
+                         link with one peer, so the client must pin that peer (relay.pin)"
+                    );
+                }
+            }
+            other => anyhow::bail!(
+                "relay.physical is set but relay.mode is \"{other}\"; physical keys feed a relay \
+                 server or client"
+            ),
+        }
+        let side = physical.side()?;
+        let policy = physical.policy()?;
+        if physical.ready_keys > crate::physical_pad::MAX_READY_KEYS {
+            anyhow::bail!(
+                "relay.physical.ready_keys is {}, more than the {} allowed: every key drawn ahead \
+                 is held in memory and lost when the relay stops",
+                physical.ready_keys,
+                crate::physical_pad::MAX_READY_KEYS
+            );
+        }
+        // Nothing is drawn until the first session needs a key, so a pad
+        // opened here and closed again (by `validate`) erases nothing.
+        let pad = PhysicalPad::open(&physical.pad, side)
+            .and_then(|pad| pad.with_ready_keys(physical.ready_keys))
+            .map_err(|e| anyhow::anyhow!("relay.physical.pad: {e:#}"))?;
+        Ok(Some((Arc::new(pad), policy)))
+    }
+
+    /// The COMMIT window, `commit_window_ms`, refused above
+    /// `relay::MAX_COMMIT_WINDOW`.
+    pub fn commit_window(&self) -> Result<std::time::Duration> {
+        let window = std::time::Duration::from_millis(self.commit_window_ms);
+        if window > crate::relay::MAX_COMMIT_WINDOW {
+            anyhow::bail!(
+                "relay.commit_window_ms is {}, more than the {} allowed: each connection's first \
+                 exchange waits about twice the window",
+                self.commit_window_ms,
+                crate::relay::MAX_COMMIT_WINDOW.as_millis()
+            );
+        }
+        Ok(window)
+    }
+
     /// Reject a relay configuration that cannot work, at startup rather than on
     /// the first connection. A relay that binds and then fails every request is
     /// worse than one that refuses to start.
     pub fn validate(&self) -> Result<()> {
         match self.mode.as_str() {
-            "off" => Ok(()),
+            "off" => {
+                if self.physical.is_some() {
+                    anyhow::bail!(
+                        "relay.physical is set but relay.mode is \"off\"; physical keys feed a \
+                         relay server or client"
+                    );
+                }
+                Ok(())
+            }
             "server" => {
                 if self.listen.is_none() {
                     anyhow::bail!("relay.mode = \"server\" requires relay.listen");
-                }
-                if self.client_handshakes_per_minute == 0 {
-                    anyhow::bail!(
-                        "relay.client_handshakes_per_minute is 0, which refuses every client"
-                    );
                 }
                 if self.backend.is_none() {
                     anyhow::bail!("relay.mode = \"server\" requires relay.backend");
@@ -419,20 +833,66 @@ impl RelayConfig {
                 if self.max_connections == 0 {
                     anyhow::bail!("relay.max_connections must be greater than zero");
                 }
+                if self.client_handshakes_per_minute == 0 {
+                    anyhow::bail!(
+                        "relay.client_handshakes_per_minute is 0, which refuses every client"
+                    );
+                }
+                self.commit_window()?;
+                if self.client_settings.is_some() {
+                    anyhow::bail!(
+                        "relay.client_settings is read by a client whose relay.handshake is \
+                         \"4.0\", not by a server"
+                    );
+                }
+                if self.answer_switch {
+                    anyhow::bail!(
+                        "relay.answer_switch is set at a client whose relay.handshake is \
+                         \"4.0\", not at a server: a server answers every client that says it \
+                         takes such asks"
+                    );
+                }
+                if self.wire4()? {
+                    // The key store and the clients' file are checked with
+                    // the rest of the configuration (`Config::validate`).
+                    return self.refuse_what_wire4_replaces();
+                }
                 // Refuse a missing or malformed allow-list at startup, not on
                 // the first connection.
-                self.client_policy().map(|_| ())
+                self.client_policy()?;
+                // Likewise a pad that cannot be used. The pad opened here is
+                // closed again at once, which releases its lock before the
+                // relay opens it for good.
+                self.physical_keys().map(|_| ())
             }
             "client" => {
                 if self.listen.is_none() {
                     anyhow::bail!("relay.mode = \"client\" requires relay.listen");
                 }
+                if self.wire4()? {
+                    self.commit_window()?;
+                    self.refuse_what_wire4_replaces()?;
+                    return self.tunnel_settings().map(|_| ());
+                }
+                if self.client_settings.is_some() {
+                    anyhow::bail!(
+                        "relay.client_settings is read only when relay.handshake is \"4.0\""
+                    );
+                }
+                if self.answer_switch {
+                    anyhow::bail!(
+                        "relay.answer_switch has a meaning only when relay.handshake is \"4.0\": \
+                         a tunnel under relay-7 has one suite"
+                    );
+                }
                 if self.remote.is_none() {
                     anyhow::bail!("relay.mode = \"client\" requires relay.remote");
                 }
+                self.commit_window()?;
                 // Refuse a missing or malformed pin at startup, not on the
                 // first connection.
-                self.pin_policy().map(|_| ())
+                self.pin_policy()?;
+                self.physical_keys().map(|_| ())
             }
             other => anyhow::bail!(
                 "relay.mode must be \"off\", \"server\" or \"client\", got \"{other}\""
@@ -441,19 +901,79 @@ impl RelayConfig {
     }
 }
 
+/// Where the daemon's configuration is when `PQ_QKD_PROXY_CONFIG` names no
+/// file.
+pub const DEFAULT_CONFIG_PATH: &str = "/etc/pq-qkd-proxy/config.toml";
+
+/// The path of the daemon's configuration file: the one
+/// `PQ_QKD_PROXY_CONFIG` names, or [`DEFAULT_CONFIG_PATH`]. The daemon and
+/// the key commands of the command line both ask here, so that they read the
+/// same file.
+pub fn daemon_config_path() -> String {
+    std::env::var("PQ_QKD_PROXY_CONFIG").unwrap_or_else(|_| DEFAULT_CONFIG_PATH.to_string())
+}
+
 impl Config {
     pub fn load<P: AsRef<Path>>(path: P) -> Result<Self> {
         let content = std::fs::read_to_string(path).context("Failed to read configuration file")?;
 
-        let config: Config = toml::from_str(&content).context("Failed to parse configuration")?;
+        let config = Self::parse(&content)?;
 
         config.validate()?;
 
         Ok(config)
     }
 
+    /// Parse a configuration file's text, without the checks of
+    /// [`Self::validate`]. Besides the typed parse, refuses any table under
+    /// `[relay]` other than `[relay.physical]`. `RelayConfig` ignores keys it
+    /// does not know (the deploy examples set `enabled`, which it has no field
+    /// for), so a name misspelt after `relay.`, such as `[relay.phyiscal]`,
+    /// would otherwise be dropped without a word, and the relay would run
+    /// with no physical keys. A misspelling before the dot, such as
+    /// `[relays.physical]`, makes a top-level table of its own, which this
+    /// does not catch: unknown top-level tables stay allowed, so that
+    /// existing configuration files keep loading.
+    pub fn parse(content: &str) -> Result<Self> {
+        let raw: toml::Table = toml::from_str(content).context("Failed to parse configuration")?;
+        if let Some(toml::Value::Table(relay)) = raw.get("relay") {
+            for (key, value) in relay {
+                let is_table = match value {
+                    toml::Value::Table(_) => true,
+                    toml::Value::Array(items) => items.iter().any(toml::Value::is_table),
+                    _ => false,
+                };
+                if is_table && key != "physical" {
+                    anyhow::bail!(
+                        "unknown table relay.{key} in the configuration; the only table under \
+                         [relay] is [relay.physical]"
+                    );
+                }
+            }
+        }
+        toml::from_str(content).context("Failed to parse configuration")
+    }
+
     pub fn validate(&self) -> Result<()> {
         self.relay.validate()?;
+        // A server whose tunnels open under wire 4.0 signs with a
+        // `gateway-handshake` key of the key store: with no store named it
+        // could answer nobody.
+        if self.relay.mode == "server"
+            && self.relay.wire4()?
+            && self
+                .security
+                .key_store
+                .as_deref()
+                .is_none_or(|folder| folder.trim().is_empty())
+        {
+            anyhow::bail!(
+                "relay.handshake = \"4.0\" on a server and the configuration names no key store: \
+                 set key_store under [security] and make a handshake key with --generate-keys \
+                 --alg ml-dsa-87 --role gateway-handshake"
+            );
+        }
+        self.security.validate_suite_order()?;
         self.proxy.validate_versions()?;
         self.proxy.validate_client_limits()?;
 
@@ -466,6 +986,11 @@ impl Config {
             .context("qkd.default_slave_sae_id")?;
         crate::qkd_client::validate_sae_id(&self.qkd.default_master_sae_id)
             .context("qkd.default_master_sae_id")?;
+
+        // What the gateway writes on the keys it hands out.
+        if let Some(label) = &self.qkd.declared_key_source {
+            check_declared_key_source(label)?;
+        }
 
         // Validate algorithms
         match self.security.pq_algorithm.as_str() {
@@ -602,6 +1127,8 @@ impl Default for Config {
                 default_slave_sae_id: default_slave_sae_id(),
                 default_master_sae_id: default_master_sae_id(),
                 tls_verify: default_tls_verify(),
+                declared_key_source: None,
+                declared_qkd: false,
             },
             relay: RelayConfig::default(),
             security: SecurityConfig {
@@ -609,6 +1136,10 @@ impl Default for Config {
                 sig_algorithm: default_sig_algorithm(),
                 authorized_keys: "/etc/pq-qkd-proxy/authorized_keys".to_string(),
                 proxy_private_key: "/etc/pq-qkd-proxy/proxy.key".to_string(),
+                key_store: None,
+                suite_order_root: None,
+                suite_order: None,
+                suite_order_obeyed: None,
                 proxy_certificate: "/etc/pq-qkd-proxy/proxy.cert".to_string(),
                 audit_enabled: default_audit_enabled(),
                 audit_log: default_audit_log(),
@@ -823,10 +1354,70 @@ audit_log = "/var/log/pq-qkd-proxy/audit.log"
         assert!(!cfg.relay.is_enabled(), "the relay must default to OFF");
     }
 
+    /// `security.key_store` names the key store folder. A file written
+    /// before the field existed parses with none, and a configuration with
+    /// none writes no such line: nothing changes for an install that has no
+    /// key store.
+    #[test]
+    fn the_key_store_folder_is_optional_and_is_under_security() {
+        let file = |security_line: &str| {
+            format!(
+                r#"
+[proxy]
+listen = "127.0.0.1:8443"
+
+[qkd]
+vendor_api = "https://localhost:8080"
+default_slave_sae_id = "sae-b"
+default_master_sae_id = "sae-a"
+
+[security]
+authorized_keys = "/etc/pq-qkd-proxy/authorized_keys"
+proxy_private_key = "/etc/pq-qkd-proxy/proxy.key"
+proxy_certificate = "/etc/pq-qkd-proxy/proxy.crt"
+{security_line}
+
+[performance]
+"#
+            )
+        };
+        let without = Config::parse(&file("")).unwrap();
+        assert_eq!(without.security.key_store, None);
+        assert_eq!(Config::default().security.key_store, None);
+        assert!(!toml::to_string(&without).unwrap().contains("key_store"));
+
+        let with = Config::parse(&file(r#"key_store = "/etc/pq-qkd-proxy/keys""#)).unwrap();
+        assert_eq!(
+            with.security.key_store.as_deref(),
+            Some("/etc/pq-qkd-proxy/keys")
+        );
+        // It comes back from what is written.
+        let written = toml::to_string(&with).unwrap();
+        assert_eq!(
+            Config::parse(&written).unwrap().security.key_store,
+            with.security.key_store
+        );
+        // The daemon's checks do not look at it, since the gateway loads no
+        // key from it yet: with the field or without, they say the same of
+        // this file (whose other paths are not on this machine).
+        assert_eq!(
+            with.validate().map_err(|e| format!("{e:#}")),
+            without.validate().map_err(|e| format!("{e:#}"))
+        );
+        // It is a path, not a table or a number.
+        assert!(Config::parse(&file("key_store = 7")).is_err());
+    }
+
+    /// The daemon and the key commands read the same file.
+    #[test]
+    fn the_configuration_path_has_one_default() {
+        assert_eq!(DEFAULT_CONFIG_PATH, "/etc/pq-qkd-proxy/config.toml");
+    }
+
     /// The same file, as a base for the tests of `proxy.versions`: `extra`
     /// goes under `[proxy]`.
     fn config_with_proxy_lines(extra: &str) -> Result<Config> {
-        let text = format!(
+        Config::parse(&format!(
             r#"
 [proxy]
 listen = "127.0.0.1:8443"
@@ -847,8 +1438,7 @@ audit_log = "/var/log/pq-qkd-proxy/audit.log"
 
 [performance]
 "#
-        );
-        Ok(toml::from_str::<Config>(&text)?)
+        ))
     }
 
     /// Wire 2.1 is off unless the operator switches it on: in the built-in
@@ -869,6 +1459,29 @@ audit_log = "/var/log/pq-qkd-proxy/audit.log"
         let from_file = config_with_proxy_lines("").expect("a file without versions parses");
         assert_eq!(from_file.proxy.versions, vec!["3.2".to_string()]);
         assert!(!from_file.proxy.accepts_wire(WIRE_2_1));
+    }
+
+    /// Wire 4.0 is off in the built-in default and in a file that says
+    /// nothing, and on only where the list names it. That a gateway which
+    /// lists it can sign it is checked where the gateway starts
+    /// (`proxy::open_wire4_keys`).
+    #[test]
+    fn wire_4_0_is_on_only_when_listed() {
+        assert!(!Config::default().proxy.accepts_wire(WIRE_4_0));
+        let from_file = config_with_proxy_lines("").unwrap();
+        assert!(!from_file.proxy.accepts_wire(WIRE_4_0));
+
+        let cfg = config_with_proxy_lines(r#"versions = ["3.2", "4.0"]"#).unwrap();
+        cfg.proxy.validate_versions().expect("3.2 and 4.0 is valid");
+        assert!(cfg.proxy.accepts_wire(WIRE_3_2));
+        assert!(cfg.proxy.accepts_wire(WIRE_4_0));
+        assert!(!cfg.proxy.accepts_wire(WIRE_2_1));
+
+        let cfg = config_with_proxy_lines(r#"versions = ["4.0"]"#).unwrap();
+        cfg.proxy.validate_versions().expect("4.0 alone is valid");
+        for near in ["4", "4.00", "4.1", "v4.0", " 4.0"] {
+            assert!(!cfg.proxy.accepts_wire(near), "{near:?} must not match");
+        }
     }
 
     #[test]
@@ -943,7 +1556,9 @@ audit_log = "/var/log/pq-qkd-proxy/audit.log"
             (r#"versions = []"#, "is empty"),
             (r#"versions = ["3.1"]"#, "not a wire version"),
             (r#"versions = ["3.2", "2.0"]"#, "not a wire version"),
-            (r#"versions = ["3.2", "4.0"]"#, "not a wire version"),
+            (r#"versions = ["3.2", "4.1"]"#, "not a wire version"),
+            (r#"versions = ["3.2", "5.0"]"#, "not a wire version"),
+            (r#"versions = ["4.0", "4.0"]"#, "twice"),
             (r#"versions = ["3.2", "3.2"]"#, "twice"),
             (r#"versions = ["2.1", "3.2", "2.1"]"#, "twice"),
         ] {
@@ -1246,6 +1861,246 @@ audit_log = "/var/log/pq-qkd-proxy/audit.log"
         ));
     }
 
+    // ---- tunnels under wire 4.0 (relay.handshake) --------------------------
+
+    const A_PIN: &str = "SHA3-256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    fn settings_file(name: &str, more: &str) -> String {
+        let path = std::env::temp_dir().join(format!(
+            "pqtg-tunnel-settings-{}-{name}.toml",
+            std::process::id()
+        ));
+        std::fs::write(
+            &path,
+            format!(
+                "gateway = \"127.0.0.1:9443\"\ntarget = \"{}\"\npins = [\"ml-dsa-87:{A_PIN}\"]\n\
+                 key_store = \"/nowhere\"\n{more}",
+                "7a".repeat(32)
+            ),
+        )
+        .unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn the_handshake_of_a_tunnel_is_relay_7_unless_the_settings_say_4_0() {
+        assert_eq!(RelayConfig::default().handshake, "relay-7");
+        assert!(!RelayConfig::default().wire4().unwrap());
+        for bad in ["", "4", "relay-8", "4.0 ", "RELAY-7"] {
+            let r = RelayConfig {
+                handshake: bad.into(),
+                authorized_clients: vec![A_PIN.into()],
+                ..server_cfg()
+            };
+            let err = r.validate().unwrap_err().to_string();
+            assert!(err.contains("relay.handshake must be"), "{bad:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_server_under_4_0_takes_its_clients_from_the_clients_file() {
+        let server = || RelayConfig {
+            handshake: "4.0".into(),
+            ..server_cfg()
+        };
+        // No list of fingerprints is asked for: the clients are named in
+        // the clients' file.
+        server().validate().expect("a server under 4.0");
+        for (r, word) in [
+            (
+                RelayConfig {
+                    authorized_clients: vec![A_PIN.into()],
+                    ..server()
+                },
+                "relay.authorized_clients has no meaning",
+            ),
+            (
+                RelayConfig {
+                    allow_any_client: true,
+                    ..server()
+                },
+                "relay.allow_any_client has no meaning",
+            ),
+            (
+                RelayConfig {
+                    client_settings: Some("x".into()),
+                    ..server()
+                },
+                "client_settings",
+            ),
+        ] {
+            let err = match r.validate() {
+                Ok(()) => panic!("taken: {word}"),
+                Err(e) => e.to_string(),
+            };
+            assert!(err.contains(word), "{err}");
+        }
+        // It signs with a key of the key store: none named, no start.
+        let c = Config {
+            relay: server(),
+            ..Default::default()
+        };
+        let err = c.validate().unwrap_err().to_string();
+        assert!(err.contains("names no key store"), "{err}");
+        // And relay-7 does not read a client's settings file.
+        let r = RelayConfig {
+            authorized_clients: vec![A_PIN.into()],
+            client_settings: Some("x".into()),
+            ..server_cfg()
+        };
+        assert!(r
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("client_settings"));
+    }
+
+    #[test]
+    fn a_client_under_4_0_reads_its_settings_file_and_nothing_of_relay_7() {
+        let client = |file: &str| RelayConfig {
+            handshake: "4.0".into(),
+            remote: None,
+            client_settings: Some(file.into()),
+            ..client_cfg()
+        };
+        let good = settings_file("good", "suites = [\"std-3\"]\n");
+        client(&good).validate().expect("a client under 4.0");
+        let settings = client(&good).tunnel_settings().unwrap();
+        assert_eq!(settings.gateway, "127.0.0.1:9443");
+        assert_eq!(settings.suites, ["std-3"]);
+
+        let no_file = RelayConfig {
+            client_settings: None,
+            ..client(&good)
+        };
+        let err = no_file.validate().unwrap_err().to_string();
+        assert!(err.contains("requires relay.client_settings"), "{err}");
+        for (r, word) in [
+            (
+                RelayConfig {
+                    pin: Some(A_PIN.into()),
+                    ..client(&good)
+                },
+                "relay.pin has no meaning",
+            ),
+            (
+                RelayConfig {
+                    allow_unpinned: true,
+                    ..client(&good)
+                },
+                "relay.allow_unpinned has no meaning",
+            ),
+            (
+                RelayConfig {
+                    remote: Some(sock("127.0.0.1")),
+                    ..client(&good)
+                },
+                "relay.remote has no meaning",
+            ),
+            (
+                client("/nowhere/at/all.toml"),
+                "reading relay.client_settings",
+            ),
+            (
+                client(&settings_file("typo", "suite = [\"std-3\"]\n")),
+                "unknown field",
+            ),
+            (
+                client(&settings_file(
+                    "qkd",
+                    "sae_id = \"sae-1\"\n[key_manager]\nurl = \"https://127.0.0.1:1\"\n",
+                )),
+                "takes no key from a key manager yet",
+            ),
+            (
+                client(&settings_file(
+                    "manager",
+                    "[key_manager]\nurl = \"https://127.0.0.1:1\"\n",
+                )),
+                "takes no key from a key manager yet",
+            ),
+        ] {
+            let err = match r.validate() {
+                Ok(()) => panic!("taken: {word}"),
+                Err(e) => format!("{e:#}"),
+            };
+            assert!(err.contains(word), "{word}: {err}");
+        }
+        // relay-7 reads no settings file.
+        let r = RelayConfig {
+            pin: Some(A_PIN.into()),
+            client_settings: Some(good.clone()),
+            ..client_cfg()
+        };
+        assert!(r
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("client_settings"));
+        for name in ["good", "typo", "qkd", "manager"] {
+            let _ = std::fs::remove_file(settings_file(name, ""));
+        }
+    }
+
+    /// `relay.answer_switch`: a client whose tunnels open under 4.0 may set
+    /// it, and nobody else. Left out, it is false.
+    #[test]
+    fn only_a_client_under_4_0_says_it_answers_asks_to_switch() {
+        assert!(!RelayConfig::default().answer_switch);
+        let relay: RelayConfig = toml::from_str("answer_switch = true\n").expect("parses");
+        assert!(relay.answer_switch);
+        let relay: RelayConfig = toml::from_str("mode = \"client\"\n").expect("parses");
+        assert!(!relay.answer_switch);
+        assert!(toml::from_str::<RelayConfig>("answer_switch = \"yes\"\n").is_err());
+
+        let settings = settings_file("switch", "suites = [\"std-3\", \"std-5\"]\n");
+        RelayConfig {
+            handshake: "4.0".into(),
+            remote: None,
+            client_settings: Some(settings.clone()),
+            answer_switch: true,
+            ..client_cfg()
+        }
+        .validate()
+        .expect("a client under 4.0 that answers asks to switch");
+        let _ = std::fs::remove_file(settings);
+
+        for (r, word) in [
+            // A server, under 4.0 and under relay-7.
+            (
+                RelayConfig {
+                    handshake: "4.0".into(),
+                    answer_switch: true,
+                    ..server_cfg()
+                },
+                "relay.answer_switch is set at a client",
+            ),
+            (
+                RelayConfig {
+                    authorized_clients: vec![A_PIN.into()],
+                    answer_switch: true,
+                    ..server_cfg()
+                },
+                "relay.answer_switch is set at a client",
+            ),
+            // A client under relay-7.
+            (
+                RelayConfig {
+                    pin: Some(A_PIN.into()),
+                    answer_switch: true,
+                    ..client_cfg()
+                },
+                "relay.answer_switch has a meaning only when relay.handshake is \"4.0\"",
+            ),
+        ] {
+            let err = match r.validate() {
+                Ok(()) => panic!("taken: {word}"),
+                Err(e) => e.to_string(),
+            };
+            assert!(err.contains(word), "{err}");
+        }
+    }
+
     #[test]
     fn an_unknown_relay_mode_is_refused_at_startup() {
         let r = RelayConfig {
@@ -1269,5 +2124,475 @@ audit_log = "/var/log/pq-qkd-proxy/audit.log"
             ..Default::default()
         };
         assert!(r.validate().is_err());
+    }
+
+    // ---- physical keys from a pad ([relay.physical]) ----------------------
+
+    /// A temporary directory holding one fresh pad, removed on drop.
+    struct PadDir(PathBuf);
+
+    impl PadDir {
+        fn new() -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("pqtg-config-pad-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            crate::physical_pad::generate(dir.join("link.pad"), 4).unwrap();
+            Self(dir)
+        }
+
+        fn pad(&self) -> PathBuf {
+            self.0.join("link.pad")
+        }
+    }
+
+    impl Drop for PadDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn physical(pad: PathBuf, side: &str, policy: &str) -> Option<PhysicalConfig> {
+        Some(PhysicalConfig {
+            pad,
+            side: side.into(),
+            policy: policy.into(),
+            ready_keys: crate::physical_pad::DEFAULT_READY_KEYS,
+        })
+    }
+
+    fn pinned_client() -> RelayConfig {
+        RelayConfig {
+            pin: Some(test_pin()),
+            ..client_cfg()
+        }
+    }
+
+    #[test]
+    fn without_a_physical_table_there_are_no_physical_keys() {
+        let r = pinned_client();
+        assert!(r.physical.is_none());
+        assert!(r.physical_keys().expect("no table, no error").is_none());
+        assert!(r.validate().is_ok());
+    }
+
+    /// The table exactly as an operator writes it, in a whole config file.
+    #[test]
+    fn a_physical_table_parses_and_opens_its_pad() {
+        let dir = PadDir::new();
+        let pin = test_pin();
+        let toml_src = format!(
+            r#"
+[proxy]
+listen = "127.0.0.1:8443"
+
+[qkd]
+vendor_api = "https://localhost:8080"
+
+[security]
+authorized_keys = "/etc/pq-qkd-proxy/authorized_keys"
+proxy_private_key = "/etc/pq-qkd-proxy/proxy.key"
+proxy_certificate = "/etc/pq-qkd-proxy/proxy.pub"
+
+[relay]
+mode = "client"
+listen = "127.0.0.1:9444"
+remote = "127.0.0.1:9443"
+pin = "{pin}"
+
+[relay.physical]
+pad = '{}'
+side = "b"
+policy = "required"
+"#,
+            dir.pad().display()
+        );
+        let cfg: Config = toml::from_str(&toml_src).expect("parses");
+        cfg.relay.validate().expect("valid");
+        let (pad, policy) = cfg.relay.physical_keys().unwrap().expect("configured");
+        assert_eq!(policy, PhysicalKeyPolicy::Required);
+        assert_eq!(pad.side(), PadSide::B);
+        assert_eq!(pad.remaining(), 4);
+
+        // A misspelt field is refused rather than ignored.
+        let misspelt = toml_src.replace("policy = \"required\"", "polcy = \"required\"");
+        assert!(toml::from_str::<Config>(&misspelt).is_err());
+    }
+
+    /// `RelayConfig` ignores keys it does not know, so a misspelt table name
+    /// would turn physical keys off without a word. `Config::parse`, which
+    /// `Config::load` uses, refuses any table under `[relay]` but
+    /// `[relay.physical]`.
+    #[test]
+    fn a_misspelt_physical_table_is_refused() {
+        let pin = test_pin();
+        let file = |relay_tail: &str| {
+            format!(
+                r#"
+[proxy]
+listen = "127.0.0.1:8443"
+
+[qkd]
+vendor_api = "https://localhost:8080"
+
+[security]
+authorized_keys = "/etc/pq-qkd-proxy/authorized_keys"
+proxy_private_key = "/etc/pq-qkd-proxy/proxy.key"
+proxy_certificate = "/etc/pq-qkd-proxy/proxy.pub"
+
+[relay]
+mode = "client"
+listen = "127.0.0.1:9444"
+remote = "127.0.0.1:9443"
+pin = "{pin}"
+{relay_tail}
+"#
+            )
+        };
+        let fields = "pad = \"/etc/pq-qkd-proxy/link.pad\"\nside = \"b\"\npolicy = \"required\"";
+        let right = Config::parse(&file(&format!("\n[relay.physical]\n{fields}\n")))
+            .expect("the table spelt right");
+        assert!(right.relay.physical.is_some());
+
+        for wrong in [
+            format!("\n[relay.phyiscal]\n{fields}\n"),
+            format!("phyiscal = {{ {} }}", fields.replace('\n', ", ")),
+            format!("\n[[relay.physical_keys]]\n{fields}\n"),
+        ] {
+            let err = Config::parse(&file(&wrong)).unwrap_err().to_string();
+            assert!(err.contains("unknown table relay.phy"), "{wrong}: {err}");
+        }
+
+        // A scalar it does not know is still ignored, as before.
+        let cfg = Config::parse(&file("enabled = true")).expect("a scalar");
+        assert!(cfg.relay.physical.is_none());
+    }
+
+    /// The deploy examples set `enabled = true` under `[relay]`, a key
+    /// `RelayConfig` has no field for. They must still parse.
+    #[test]
+    fn the_deploy_examples_still_parse() {
+        for example in [
+            "examples/deploy/relay-server.toml",
+            "examples/deploy/relay-client.toml",
+        ] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(example);
+            let text = std::fs::read_to_string(&path).unwrap();
+            let cfg = Config::parse(&text).unwrap_or_else(|e| panic!("{example}: {e:#}"));
+            assert!(cfg.relay.is_enabled(), "{example}");
+        }
+    }
+
+    #[test]
+    fn side_and_policy_must_be_spelt_out() {
+        let dir = PadDir::new();
+        for (side, policy, expect) in [
+            ("c", "required", "relay.physical.side"),
+            ("A", "required", "relay.physical.side"),
+            ("a", "off", "relay.physical.policy"),
+            ("a", "Required", "relay.physical.policy"),
+        ] {
+            let r = RelayConfig {
+                physical: physical(dir.pad(), side, policy),
+                ..pinned_client()
+            };
+            let err = r.validate().unwrap_err().to_string();
+            assert!(err.contains(expect), "{side}/{policy}: {err}");
+        }
+        let r = RelayConfig {
+            physical: physical(dir.pad(), "a", "preferred"),
+            ..pinned_client()
+        };
+        assert_eq!(
+            r.physical_keys().unwrap().unwrap().1,
+            PhysicalKeyPolicy::Preferred
+        );
+    }
+
+    /// `ready_keys`: 4 when not written, 0 for no pool, at most 64. The pad
+    /// opened at startup carries it; nothing is drawn until a session needs
+    /// a key, so the check at load (`validate`) erases nothing.
+    #[test]
+    fn ready_keys_defaults_to_four_and_is_bounded() {
+        let dir = PadDir::new();
+        let pin = test_pin();
+        let file = |ready: &str| {
+            format!(
+                r#"
+[proxy]
+listen = "127.0.0.1:8443"
+
+[qkd]
+vendor_api = "https://localhost:8080"
+
+[security]
+authorized_keys = "/etc/pq-qkd-proxy/authorized_keys"
+proxy_private_key = "/etc/pq-qkd-proxy/proxy.key"
+proxy_certificate = "/etc/pq-qkd-proxy/proxy.pub"
+
+[relay]
+mode = "client"
+listen = "127.0.0.1:9444"
+remote = "127.0.0.1:9443"
+pin = "{pin}"
+
+[relay.physical]
+pad = '{}'
+side = "a"
+policy = "required"
+{ready}
+"#,
+                dir.pad().display()
+            )
+        };
+        let before = std::fs::read(dir.pad()).unwrap();
+        for (line, want) in [
+            ("", crate::physical_pad::DEFAULT_READY_KEYS),
+            ("ready_keys = 0", 0),
+            ("ready_keys = 64", 64),
+        ] {
+            let cfg = Config::parse(&file(line)).expect("parses");
+            cfg.relay.validate().expect("valid");
+            assert_eq!(cfg.relay.physical.as_ref().unwrap().ready_keys, want);
+            let (pad, _) = cfg.relay.physical_keys().unwrap().expect("configured");
+            assert_eq!(pad.ready_keys(), want, "{line:?}");
+            assert_eq!(pad.remaining(), 4, "{line:?}: nothing drawn");
+        }
+        assert_eq!(DEFAULT_READY, 4);
+        assert_eq!(
+            std::fs::read(dir.pad()).unwrap(),
+            before,
+            "opening and checking the pad erased nothing"
+        );
+        let cfg = Config::parse(&file("ready_keys = 65")).expect("parses");
+        let err = cfg.relay.validate().unwrap_err().to_string();
+        assert!(err.contains("relay.physical.ready_keys"), "{err}");
+    }
+
+    const DEFAULT_READY: usize = crate::physical_pad::DEFAULT_READY_KEYS;
+
+    /// `commit_window_ms`: 100 when not written, 0 allowed (for tests), at
+    /// most 10,000; checked at load in both modes.
+    #[test]
+    fn the_commit_window_defaults_to_100_ms_and_is_bounded() {
+        let r = pinned_client();
+        assert_eq!(r.commit_window_ms, 100);
+        assert_eq!(
+            r.commit_window().unwrap(),
+            std::time::Duration::from_millis(100)
+        );
+        assert_eq!(crate::relay::DEFAULT_COMMIT_WINDOW.as_millis(), 100);
+        for (ms, ok) in [(0, true), (1, true), (10_000, true), (10_001, false)] {
+            for base in [pinned_client(), {
+                let mut s = server_cfg();
+                s.authorized_clients = vec![test_pin()];
+                s
+            }] {
+                let r = RelayConfig {
+                    commit_window_ms: ms,
+                    ..base
+                };
+                let result = r.validate();
+                assert_eq!(result.is_ok(), ok, "{ms} ms: {result:?}");
+                if !ok {
+                    assert!(
+                        result.unwrap_err().to_string().contains("commit_window_ms"),
+                        "{ms} ms"
+                    );
+                }
+            }
+        }
+        // Written in a file, under [relay].
+        let file = format!(
+            r#"
+[proxy]
+listen = "127.0.0.1:8443"
+
+[qkd]
+vendor_api = "https://localhost:8080"
+
+[security]
+authorized_keys = "/etc/pq-qkd-proxy/authorized_keys"
+proxy_private_key = "/etc/pq-qkd-proxy/proxy.key"
+proxy_certificate = "/etc/pq-qkd-proxy/proxy.pub"
+
+[relay]
+mode = "client"
+listen = "127.0.0.1:9444"
+remote = "127.0.0.1:9443"
+pin = "{}"
+commit_window_ms = 250
+"#,
+            test_pin()
+        );
+        let cfg = Config::parse(&file).expect("parses");
+        assert_eq!(
+            cfg.relay.commit_window().unwrap(),
+            std::time::Duration::from_millis(250)
+        );
+    }
+
+    #[test]
+    fn a_missing_or_damaged_pad_is_refused_at_startup() {
+        let dir = PadDir::new();
+        let missing = RelayConfig {
+            physical: physical(dir.0.join("absent.pad"), "a", "required"),
+            ..pinned_client()
+        };
+        let err = missing.validate().unwrap_err().to_string();
+        assert!(err.contains("relay.physical.pad"), "{err}");
+
+        // Cut short by one byte.
+        let bytes = std::fs::read(dir.pad()).unwrap();
+        std::fs::write(dir.pad(), &bytes[..bytes.len() - 1]).unwrap();
+        let damaged = RelayConfig {
+            physical: physical(dir.pad(), "a", "required"),
+            ..pinned_client()
+        };
+        let err = damaged.validate().unwrap_err().to_string();
+        assert!(err.contains("truncated"), "{err}");
+    }
+
+    #[test]
+    fn a_server_with_a_pad_admits_exactly_one_client() {
+        let dir = PadDir::new();
+        let mut r = server_cfg();
+        r.physical = physical(dir.pad(), "a", "required");
+
+        r.authorized_clients = vec![test_pin(), test_pin()];
+        let err = r.validate().unwrap_err().to_string();
+        assert!(err.contains("exactly one entry"), "{err}");
+
+        r.authorized_clients = vec![test_pin()];
+        r.allow_any_client = true;
+        let err = r.validate().unwrap_err().to_string();
+        assert!(err.contains("allow_any_client"), "{err}");
+
+        r.allow_any_client = false;
+        assert!(r.validate().is_ok());
+    }
+
+    #[test]
+    fn an_unpinned_client_cannot_use_a_pad() {
+        let dir = PadDir::new();
+        let r = RelayConfig {
+            allow_unpinned: true,
+            physical: physical(dir.pad(), "b", "required"),
+            ..pinned_client()
+        };
+        let err = r.validate().unwrap_err().to_string();
+        assert!(err.contains("allow_unpinned"), "{err}");
+    }
+
+    #[test]
+    fn a_pad_with_the_relay_off_is_refused() {
+        let dir = PadDir::new();
+        let r = RelayConfig {
+            physical: physical(dir.pad(), "a", "required"),
+            ..Default::default()
+        };
+        let err = r.validate().unwrap_err().to_string();
+        assert!(err.contains("relay.mode is \"off\""), "{err}");
+    }
+
+    #[test]
+    fn validation_leaves_the_pad_free_for_the_relay() {
+        // validate() opens the pad; the relay opens it again at startup, and
+        // the second open must not find the first one's lock.
+        let dir = PadDir::new();
+        let r = RelayConfig {
+            physical: physical(dir.pad(), "a", "required"),
+            ..pinned_client()
+        };
+        r.validate().unwrap();
+        let held = r.physical_keys().unwrap().expect("configured");
+        let err = r.validate().unwrap_err().to_string();
+        assert!(err.contains("already open"), "{err}");
+        drop(held);
+        assert!(r.validate().is_ok());
+    }
+}
+
+#[cfg(test)]
+mod declared_key_source_tests {
+    use super::*;
+
+    #[test]
+    fn a_config_that_declares_nothing_says_only_key_manager() {
+        let c = Config::default();
+        assert_eq!(c.qkd.declared_key_source, None);
+        assert!(!c.qkd.declared_qkd);
+        assert_eq!(UNDECLARED_KEY_SOURCE, "key-manager");
+    }
+
+    #[test]
+    fn the_two_declarations_are_read_from_the_qkd_section() {
+        let toml_src = r#"
+[proxy]
+listen = "127.0.0.1:8443"
+
+[qkd]
+vendor_api = "https://localhost:8080"
+declared_key_source = "QKD system of site 102"
+declared_qkd = true
+
+[security]
+pq_algorithm = "falcon512"
+sig_algorithm = "sphincsplus"
+authorized_keys = "/etc/pq-qkd-proxy/authorized_keys"
+proxy_private_key = "/etc/pq-qkd-proxy/proxy.key"
+proxy_certificate = "/etc/pq-qkd-proxy/proxy.crt"
+
+[performance]
+"#;
+        let c = Config::parse(toml_src).expect("the configuration parses");
+        assert_eq!(
+            c.qkd.declared_key_source.as_deref(),
+            Some("QKD system of site 102")
+        );
+        assert!(c.qkd.declared_qkd);
+        // A configuration written before these two settings existed parses
+        // with neither.
+        let older = toml_src
+            .replace("declared_key_source = \"QKD system of site 102\"\n", "")
+            .replace("declared_qkd = true\n", "");
+        let c = Config::parse(&older).expect("the older configuration parses");
+        assert_eq!(c.qkd.declared_key_source, None);
+        assert!(!c.qkd.declared_qkd);
+    }
+
+    #[test]
+    fn a_declared_source_is_short_printable_and_written_one_way() {
+        for ok in [
+            "Q",
+            "QKD system of site 102",
+            "stand-in, random keys (bench)",
+            &"x".repeat(64),
+        ] {
+            check_declared_key_source(ok).unwrap_or_else(|e| panic!("{ok:?} refused: {e}"));
+        }
+        for bad in [
+            "",
+            " ",
+            " leading",
+            "trailing ",
+            "two\nlines",
+            "tab\there",
+            "escape\u{1b}[31m",
+            "clé quantique",
+            &"x".repeat(65),
+        ] {
+            assert!(
+                check_declared_key_source(bad).is_err(),
+                "{bad:?} was accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn the_start_refuses_a_declared_source_that_breaks_the_rule() {
+        let mut c = Config::default();
+        c.qkd.declared_key_source = Some("two\nlines".to_string());
+        let refusal = c.validate().expect_err("refused");
+        assert!(format!("{refusal:#}").contains("declared_key_source"));
     }
 }

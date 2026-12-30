@@ -1,0 +1,98 @@
+{
+  "_about": "Generated independently (Python hashlib SHA3-256) from docs/KEY-SCHEDULE.md, section 13. The organization's public key and the signatures are byte patterns, pattern(len, a, b)[i] = (i*a + b) mod 256: not keys, not signatures. The records are those of install-record-v1.json. Rust: tests/statuslog_entry_kat.rs.",
+  "rules": {
+    "revocation_parts": "be16(1); be16(0x0204) || organization fingerprint; record_id; be64(revoked_at); reason or nothing",
+    "revocation_message": "H(D[install/v1/revocation], revocation_parts)",
+    "list_entry": "0x01 || 0x01 || be16(0x0204) || organization fingerprint || record_id",
+    "revoke_entry": "0x01 || 0x02 || be16(0x0204) || organization fingerprint || record_id || be64(revoked_at) || be16(length of the reason) || reason || organization public key (64) || signature (29792)",
+    "leaf_hash": "SHA3-256(0x00 || entry), the leaf of statuslog-tree-v1.json's tree",
+    "entry_start": "a revoke entry up to and without the organization's public key"
+  },
+  "organization_public_pattern": [
+    64,
+    5,
+    17
+  ],
+  "organization": "slh-dsa-shake-256s:SHA3-256:wLJGKPNx9Krm1TkrTgMGr2E1zgzewCo/3gMNgibEZh4",
+  "signature_len": 29792,
+  "list_entries": [
+    {
+      "what": "the first record of install-record-v1.json",
+      "record_id": "9dcf1a9f0c1dccab183de662d8db8aa69679e5a7cd36c61a7484d9d6fb21548b",
+      "entry": "01010204c0b24628f371f4aae6d5392b4e0306af6135ce0cdec02a3fde030d8226c4661e9dcf1a9f0c1dccab183de662d8db8aa69679e5a7cd36c61a7484d9d6fb21548b",
+      "leaf_hash": "92aff777cf55f8443847f111bbdf664ce2de929a1ce99d20ea4ceb56bb48e9e8"
+    },
+    {
+      "what": "the record that follows it",
+      "record_id": "0ff6501d0bcceb49163a36d7bd071abca5b39d835421f642ed1b534e106e8f0c",
+      "entry": "01010204c0b24628f371f4aae6d5392b4e0306af6135ce0cdec02a3fde030d8226c4661e0ff6501d0bcceb49163a36d7bd071abca5b39d835421f642ed1b534e106e8f0c",
+      "leaf_hash": "ec0eddb61e07d7f903550df082532e4bd4359e02824fb261e948b4656a9a96bb"
+    },
+    {
+      "what": "the third record of that file",
+      "record_id": "cb72f3ea4a3b2bf51ac6eaf2c3815825424935fe453a8223c4128b460c235a29",
+      "entry": "01010204c0b24628f371f4aae6d5392b4e0306af6135ce0cdec02a3fde030d8226c4661ecb72f3ea4a3b2bf51ac6eaf2c3815825424935fe453a8223c4128b460c235a29",
+      "leaf_hash": "272c23f0dc65806beef20f32fad0a926a4da3cdeda0efdb41b7eeb3f511c59f3"
+    }
+  ],
+  "revocations": [
+    {
+      "what": "the first record of install-record-v1.json, taken back with a reason",
+      "record_id": "9dcf1a9f0c1dccab183de662d8db8aa69679e5a7cd36c61a7484d9d6fb21548b",
+      "revoked_at": 1795000000,
+      "reason": "key lost at site A",
+      "message": "48966e4e590469ea281ef8d77a4d41f143aedd3c28d0d9866cb6b2611a14aa89",
+      "signature_pattern": [
+        29792,
+        47,
+        12
+      ],
+      "entry_len": 29952,
+      "entry_start": "01020204c0b24628f371f4aae6d5392b4e0306af6135ce0cdec02a3fde030d8226c4661e9dcf1a9f0c1dccab183de662d8db8aa69679e5a7cd36c61a7484d9d6fb21548b000000006afd86c000126b6579206c6f737420617420736974652041",
+      "entry_sha3_256": "84093228ca2017550cf8311501b22cd40cf1d6da4a6b887ad148f73e210c5cac",
+      "leaf_hash": "1753ecd0fe2974b5f4f3e3aee20555b40442d5b838e8085ffd37260583eeee30"
+    },
+    {
+      "what": "the record that follows it, with no reason",
+      "record_id": "0ff6501d0bcceb49163a36d7bd071abca5b39d835421f642ed1b534e106e8f0c",
+      "revoked_at": 1800000001,
+      "reason": "",
+      "message": "981be09ed4abfa4852c0b6bba5e21a10c0f73f2c1b840e61f4f4fdc00f7ac982",
+      "signature_pattern": [
+        29792,
+        53,
+        13
+      ],
+      "entry_len": 29934,
+      "entry_start": "01020204c0b24628f371f4aae6d5392b4e0306af6135ce0cdec02a3fde030d8226c4661e0ff6501d0bcceb49163a36d7bd071abca5b39d835421f642ed1b534e106e8f0c000000006b49d2010000",
+      "entry_sha3_256": "9ab5053f3f4cef566a675ade31e040ac1aae0e54ef1fc1d80a12510f37a4ff6a",
+      "leaf_hash": "fc1e2afc2d1c6fba78a94c4da146cb51ae29c23606f5039f5ae35a9c23bb618a"
+    },
+    {
+      "what": "the largest date and the longest reason",
+      "record_id": "cb72f3ea4a3b2bf51ac6eaf2c3815825424935fe453a8223c4128b460c235a29",
+      "revoked_at": 18446744073709551615,
+      "reason": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+      "message": "fcdf37c07cbe03f60758a63f9f0b50f949f23b6fb60588e86e901b9c414d0f57",
+      "signature_pattern": [
+        29792,
+        59,
+        14
+      ],
+      "entry_len": 30190,
+      "entry_start": "01020204c0b24628f371f4aae6d5392b4e0306af6135ce0cdec02a3fde030d8226c4661ecb72f3ea4a3b2bf51ac6eaf2c3815825424935fe453a8223c4128b460c235a29ffffffffffffffff010072727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272",
+      "entry_sha3_256": "5815e93e11148274571451853b2d9fd2acaa5d5bd9c2681a59eab3c0b9813780",
+      "leaf_hash": "1f635709ce77621d673d2c53b2eca0e09cdd135fc057001b3af133c62608e4f8"
+    }
+  ],
+  "log": {
+    "what": "four entries in order: list_entries[0], list_entries[1], the revoke entry of revocations[0], list_entries[2]",
+    "tree_size": 4,
+    "root": "8dabf09aad595f3f52083757f41a878d1af80f91afaa8e64d49317b063ef1f81",
+    "status": [
+      "revoked by entry 2",
+      "listed by entry 1",
+      "listed by entry 3"
+    ]
+  }
+}

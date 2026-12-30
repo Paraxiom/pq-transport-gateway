@@ -22,17 +22,33 @@
 //! produce a shared secret (each side hashed its own pk + a probabilistic
 //! Falcon signature, so outputs diverged). See git history.
 
-use aes_gcm::aead::{Aead, OsRng};
-use aes_gcm::{Aes256Gcm, Key, KeyInit, Nonce};
+use crate::provider::{self, AeadKey, KemKeyHandle, KeyHandle};
+use crate::signing::{self, SignSite};
+use crate::suite::{KemAlg, SigAlg};
 use anyhow::{anyhow, Result};
-use paraxiom_pqc::kem::{self, EncapsulationKey, KemAlgorithm, SharedSecret};
-use paraxiom_pqc::sign::{self, SignAlgorithm, Signature, SigningKey, VerificationKey};
-use rand::RngCore;
-use sha3::{Digest, Sha3_256};
+use paraxiom_pqc::kem::KemAlgorithm;
+use paraxiom_pqc::sign::{SignAlgorithm, SigningKey, VerificationKey};
 use std::path::Path;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-const KEM_ALG: KemAlgorithm = KemAlgorithm::MlKem768;
+// The specification of the session code and its proofs, for Verus
+// (`cargo verus verify --features verus --lib`). The `cfg_attr(verus_only,
+// ...)` lines further down attach it to the code. `verus_only` is a flag
+// Verus sets while it checks: a normal build, with or without the feature,
+// has none of this and compiles the same function bodies.
+#[cfg(verus_only)]
+#[path = "session_spec.rs"]
+mod session_spec;
+#[cfg(verus_only)]
+use crate::assumed_spec::{falcon_check_said_yes, opened_by, sealed_by};
+#[cfg(verus_only)]
+use session_spec::{
+    be32_of, four_bytes_are_one_length, nonce_of, opened_as_signed, sealed_as_signed,
+    signed_payload, site_of,
+};
+#[cfg(verus_only)]
+use vstd::prelude::*;
+
 const SIG_ALG: SignAlgorithm = SignAlgorithm::Falcon512;
 const HASH_ALG: SignAlgorithm = SignAlgorithm::SlhDsaShake128f;
 
@@ -48,15 +64,20 @@ const KEY_MIXING_LABEL: &[u8] = b"pqtg-key-mixing-v2";
 
 // ── Algorithm-specific byte lengths (FIPS 203/205, Falcon submission) ────────
 //
-// Single source of truth used by both runtime length checks and the Lean
-// parameter-conformance lemmas in `lean/PQTGProofs/`. If these constants
-// disagree between Rust and Lean, the Lean build will not catch it
-// automatically — but every length-validating code path here pulls from
-// these constants, so changes only need to happen in one Rust spot plus
-// the corresponding `def …_size : ℕ := …` in the Lean module.
+// The sizes of the algorithms a handshake uses are read from the registry
+// (`src/suite.rs`): it is the one place a number is written for them, and
+// the names below are what every length check in this crate uses. The Lean
+// parameter-conformance lemmas in `lean/PQTGProofs/` hold the same numbers
+// as `def …_size : ℕ := …`; the Lean build does not compare the two, and
+// `tests/lean_constants.rs` does, against what the library produces.
+//
+// Two sizes are not in the registry, which lists what a handshake can
+// offer: the length of the SLH-DSA-Shake128f verification key, the second
+// identity key, and the length of an encoded Falcon-512 secret key, which
+// only the identity file knows.
 
 /// Falcon-512 verification key length. Matches `lean/PQTGProofs/Falcon.lean::pk_size`.
-pub const FALCON_512_VK_LEN: usize = 897;
+pub const FALCON_512_VK_LEN: usize = SigAlg::Falcon512.vk_len();
 
 /// Falcon-512 encoded secret key length and the first byte of each encoded
 /// key (`0x00 + logn`, `0x50 + logn`, logn = 9), as checked by
@@ -69,16 +90,16 @@ const FALCON_512_SK_HEADER: u8 = 0x59;
 pub const SLH_DSA_SHAKE128F_VK_LEN: usize = 32;
 
 /// ML-KEM-768 encapsulation key length. Matches `lean/PQTGProofs/MLKem.lean::pk_size`.
-pub const ML_KEM_768_EK_LEN: usize = 1184;
+pub const ML_KEM_768_EK_LEN: usize = KemAlg::MlKem768.ek_len();
 
 /// ML-KEM-768 ciphertext length. Matches `lean/PQTGProofs/MLKem.lean::ct_size`.
 /// Used inside `EphemeralKemKey::decapsulate`, which is itself
 /// `#[allow(dead_code)]` because the bin doesn't decapsulate.
 #[allow(dead_code)]
-pub const ML_KEM_768_CT_LEN: usize = 1088;
+pub const ML_KEM_768_CT_LEN: usize = KemAlg::MlKem768.ct_len();
 
 /// ML-KEM-768 shared secret length (also = SHA3-256 output).
-pub const ML_KEM_768_SS_LEN: usize = 32;
+pub const ML_KEM_768_SS_LEN: usize = KemAlg::MlKem768.ss_len();
 
 /// Minimum size for an encrypted session frame: 12-byte AES-GCM nonce +
 /// 4-byte length prefix + 16-byte GCM tag. Anything smaller cannot
@@ -89,9 +110,11 @@ pub const MIN_SESSION_FRAME_BYTES: usize = 12 + 4 + 16;
 /// instance. KEM keypairs are ephemeral per handshake in the wire protocol;
 /// the one held here is used for handshakes initiated by this side.
 pub struct PqKeyExchange {
-    sig_sk: SigningKey,
+    /// The two signing keys, as handles: the provider holds the keys
+    /// (`src/provider.rs`), and this code can only ask it to sign.
+    sig_sk: KeyHandle,
     pub sig_vk: VerificationKey,
-    hash_sk: SigningKey,
+    hash_sk: KeyHandle,
     pub hash_vk: VerificationKey,
 }
 
@@ -124,13 +147,24 @@ impl std::fmt::Debug for PqKeyExchange {
 
 impl PqKeyExchange {
     pub fn new() -> Result<Self> {
-        let sig = sign::keypair(SIG_ALG).map_err(|e| anyhow!("Falcon keygen: {e:?}"))?;
-        let hash = sign::keypair(HASH_ALG).map_err(|e| anyhow!("SLH-DSA keygen: {e:?}"))?;
+        let provider = provider::current();
+        let (sig_sk, sig_vk) = provider
+            .generate_signing_key(SIG_ALG)
+            .map_err(|e| anyhow!("Falcon keygen: {e:#}"))?;
+        let (hash_sk, hash_vk) = provider
+            .generate_signing_key(HASH_ALG)
+            .map_err(|e| anyhow!("SLH-DSA keygen: {e:#}"))?;
         Ok(Self {
-            sig_sk: sig.sk,
-            sig_vk: sig.vk,
-            hash_sk: hash.sk,
-            hash_vk: hash.vk,
+            sig_sk,
+            sig_vk: VerificationKey {
+                algorithm: SIG_ALG,
+                bytes: sig_vk,
+            },
+            hash_sk,
+            hash_vk: VerificationKey {
+                algorithm: HASH_ALG,
+                bytes: hash_vk,
+            },
         })
     }
 
@@ -142,43 +176,39 @@ impl PqKeyExchange {
         &self.hash_vk.bytes
     }
 
+    /// Sign with the Falcon-512 identity key. Library API: it goes through
+    /// the same chokepoint as the binary's signatures, which name their site
+    /// through [`Self::sign_falcon`] instead, hence the bin-side allow.
+    #[allow(dead_code)]
     pub fn sign_transcript(&self, transcript: &[u8]) -> Result<Vec<u8>> {
-        let sig =
-            sign::sign(&self.sig_sk, transcript).map_err(|e| anyhow!("Falcon sign: {e:?}"))?;
-        Ok(sig.bytes)
+        self.sign_falcon(SignSite::LibraryCaller, transcript)
+    }
+
+    /// Sign with the Falcon-512 identity key, as `site`
+    /// (`crate::signing::sign`, which stops the process on a signing fault).
+    pub(crate) fn sign_falcon(&self, site: SignSite, msg: &[u8]) -> Result<Vec<u8>> {
+        signing::sign(&self.sig_sk, msg, site)
     }
 
     /// Sign with the long-lived SLH-DSA key: the audit log's checkpoints
-    /// (`src/audit.rs`; issue #9, THREAT-MODEL S4/T9).
+    /// (`src/audit.rs`; issue #9, THREAT-MODEL S4/T9). Through the same
+    /// chokepoint, so a process that saw a signing fault makes none.
     pub fn sign_hash_based(&self, msg: &[u8]) -> Result<Vec<u8>> {
-        let sig = sign::sign(&self.hash_sk, msg).map_err(|e| anyhow!("SLH-DSA sign: {e:?}"))?;
-        Ok(sig.bytes)
+        signing::sign(&self.hash_sk, msg, SignSite::AuditCheckpoint)
     }
 
     pub fn verify_falcon(msg: &[u8], sig_bytes: &[u8], vk_bytes: &[u8]) -> Result<bool> {
-        let vk = VerificationKey {
-            algorithm: SIG_ALG,
-            bytes: vk_bytes.to_vec(),
-        };
-        let sig = Signature {
-            algorithm: SIG_ALG,
-            bytes: sig_bytes.to_vec(),
-        };
-        sign::verify(&vk, msg, &sig).map_err(|e| anyhow!("Falcon verify: {e:?}"))
+        provider::current()
+            .verify(SIG_ALG, vk_bytes, msg, sig_bytes)
+            .map_err(|e| anyhow!("Falcon verify: {e:#}"))
     }
 
     /// Verify an SLH-DSA signature: audit-log checkpoints
     /// (`audit::verify_log`, `--verify-audit-log`).
     pub fn verify_slh_dsa(msg: &[u8], sig_bytes: &[u8], vk_bytes: &[u8]) -> Result<bool> {
-        let vk = VerificationKey {
-            algorithm: HASH_ALG,
-            bytes: vk_bytes.to_vec(),
-        };
-        let sig = Signature {
-            algorithm: HASH_ALG,
-            bytes: sig_bytes.to_vec(),
-        };
-        sign::verify(&vk, msg, &sig).map_err(|e| anyhow!("SLH-DSA verify: {e:?}"))
+        provider::current()
+            .verify(HASH_ALG, vk_bytes, msg, sig_bytes)
+            .map_err(|e| anyhow!("SLH-DSA verify: {e:#}"))
     }
 }
 
@@ -191,19 +221,60 @@ impl PqKeyExchange {
 #[allow(dead_code)]
 pub struct EphemeralKemKey {
     pub algorithm: KemAlgorithm,
+    /// The same, as the suites name it ([`Self::kem`]).
+    kem: KemAlg,
     pub ek_bytes: Vec<u8>,
-    dk: paraxiom_pqc::kem::DecapsulationKey,
+    /// The decapsulation key, as a handle: the provider holds the key
+    /// (`src/provider.rs`), and wipes it when this is dropped.
+    dk: KemKeyHandle,
+    /// Tests only: this key's serial number, so a test can tell whether this
+    /// key has been dropped, and so wiped ([`kem_keys`]).
+    #[cfg(test)]
+    serial: u64,
 }
 
 #[allow(dead_code)]
 impl EphemeralKemKey {
     pub fn new() -> Result<Self> {
-        let kp = kem::keypair(KEM_ALG).map_err(|e| anyhow!("ML-KEM keygen: {e:?}"))?;
+        Self::new_of(KemAlg::MlKem768)
+    }
+
+    /// A fresh key pair of `kem`: [`Self::new`] makes an ML-KEM-768 one. A
+    /// tunnel that takes switches of suite renews its keys with the key
+    /// encapsulation of the suite it is on (`src/relay.rs`).
+    pub fn new_of(kem: KemAlg) -> Result<Self> {
+        let (dk, ek_bytes) = provider::current()
+            .generate_kem_key(kem.backend())
+            .map_err(|e| anyhow!("{} keygen: {e:#}", kem.name()))?;
+        if ek_bytes.len() != kem.ek_len() {
+            return Err(anyhow!(
+                "{} keygen returned a {}-byte key, expected {}",
+                kem.name(),
+                ek_bytes.len(),
+                kem.ek_len()
+            ));
+        }
+        #[cfg(test)]
+        ml_kem_calls::key_generation();
         Ok(Self {
-            algorithm: KEM_ALG,
-            ek_bytes: kp.ek.bytes,
-            dk: kp.dk,
+            algorithm: kem.backend(),
+            kem,
+            ek_bytes,
+            dk,
+            #[cfg(test)]
+            serial: kem_keys::created(),
         })
+    }
+
+    /// The key encapsulation this key pair is of.
+    pub fn kem(&self) -> KemAlg {
+        self.kem
+    }
+
+    /// Tests only: this key's serial number ([`kem_keys`]).
+    #[cfg(test)]
+    pub(crate) fn serial(&self) -> u64 {
+        self.serial
     }
 
     /// Decapsulate the peer's ciphertext to recover the shared secret.
@@ -223,28 +294,194 @@ impl EphemeralKemKey {
     /// let _ = key.decapsulate(&ct); // error[E0382]: use of moved value
     /// ```
     pub fn decapsulate(self, ciphertext: &[u8]) -> Result<[u8; 32]> {
-        if ciphertext.len() != ML_KEM_768_CT_LEN {
-            return Err(anyhow!(
-                "ML-KEM-768 ciphertext wrong size: expected {} bytes, got {}",
-                ML_KEM_768_CT_LEN,
-                ciphertext.len()
-            ));
-        }
-        let ct = paraxiom_pqc::kem::Ciphertext {
-            algorithm: KEM_ALG,
-            bytes: ciphertext.to_vec(),
-        };
-        let ss: SharedSecret =
-            kem::decapsulate(&self.dk, &ct).map_err(|e| anyhow!("ML-KEM decapsulate: {e:?}"))?;
-        if ss.bytes.len() != ML_KEM_768_SS_LEN {
-            return Err(anyhow!(
-                "ML-KEM shared secret wrong size: {}",
-                ss.bytes.len()
-            ));
-        }
-        let mut out = [0u8; 32];
-        out.copy_from_slice(&ss.bytes);
-        Ok(out)
+        decapsulate_under(&self.dk, self.kem, ciphertext)
+    }
+}
+
+/// Decapsulate `ciphertext` under `dk`. The one decapsulation path: an
+/// [`EphemeralKemKey`] uses it once, and a [`ThrowawayKem`] for the work it
+/// does in place of a real decapsulation, so the two cost the same.
+fn decapsulate_under(
+    dk: &KemKeyHandle,
+    kem: KemAlg,
+    ciphertext: &[u8],
+) -> Result<[u8; ML_KEM_768_SS_LEN]> {
+    if ciphertext.len() != kem.ct_len() {
+        return Err(anyhow!(
+            "{} ciphertext wrong size: expected {} bytes, got {}",
+            kem.name(),
+            kem.ct_len(),
+            ciphertext.len()
+        ));
+    }
+    // The provider gives the 32 bytes of an ML-KEM shared secret or an
+    // error, and wipes its own copy when `ss` is dropped below.
+    let ss = provider::current()
+        .decapsulate(dk, ciphertext)
+        .map_err(|e| anyhow!("ML-KEM decapsulate: {e:#}"))?;
+    #[cfg(test)]
+    ml_kem_calls::decapsulation();
+    Ok(*ss)
+}
+
+/// For tests: the ML-KEM operations this thread has run, counted where this
+/// module calls the provider's ML-KEM operations, once each has returned:
+/// key generations ([`EphemeralKemKey::new`] and [`ThrowawayKem::new`]),
+/// encapsulations ([`encapsulate_to`]) and decapsulations
+/// (`decapsulate_under`, under both [`EphemeralKemKey`] and [`ThrowawayKem`]).
+/// A count kept by a caller can be bumped without the work being done; these
+/// cannot.
+#[cfg(test)]
+pub(crate) mod ml_kem_calls {
+    use std::cell::Cell;
+
+    thread_local! {
+        static CALLS: Cell<(u32, u32, u32)> = const { Cell::new((0, 0, 0)) };
+    }
+
+    /// (key generations, encapsulations, decapsulations) on this thread so
+    /// far.
+    pub(crate) fn so_far() -> (u32, u32, u32) {
+        CALLS.with(Cell::get)
+    }
+
+    fn bump(f: impl FnOnce(&mut (u32, u32, u32))) {
+        CALLS.with(|calls| {
+            let mut now = calls.get();
+            f(&mut now);
+            calls.set(now);
+        });
+    }
+
+    pub(super) fn key_generation() {
+        bump(|c| c.0 += 1);
+    }
+
+    pub(super) fn encapsulation() {
+        bump(|c| c.1 += 1);
+    }
+
+    pub(super) fn decapsulation() {
+        bump(|c| c.2 += 1);
+    }
+}
+
+/// Tests only: [`EphemeralKemKey`] creations and drops, process-wide, in
+/// atomics rather than per thread, since a relay session makes and drops
+/// its offer keys on several threads (each direction's task, and tokio's
+/// blocking pool at a COMMIT). Each key takes a serial number when it is
+/// made, and is marked dropped, its decapsulation key wiped by
+/// `paraxiom_pqc` (`DecapsulationKey` is `ZeroizeOnDrop`), when it drops.
+/// The tests of this crate run in parallel threads of one process, so a test
+/// asks about the serials of its own keys ([`is_live`]), not about the
+/// process-wide totals, which the other tests move at the same time.
+#[cfg(test)]
+pub(crate) mod kem_keys {
+    use std::collections::BTreeSet;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Mutex;
+
+    static CREATED: AtomicU64 = AtomicU64::new(0);
+    static DROPPED: AtomicU64 = AtomicU64::new(0);
+    /// Serials of the keys made and not yet dropped.
+    static LIVE: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
+
+    fn live() -> std::sync::MutexGuard<'static, BTreeSet<u64>> {
+        LIVE.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// A key was made: its serial, counted from 1.
+    pub(super) fn created() -> u64 {
+        let serial = CREATED.fetch_add(1, Ordering::SeqCst) + 1;
+        live().insert(serial);
+        serial
+    }
+
+    /// The key with this serial was dropped.
+    pub(super) fn dropped(serial: u64) {
+        DROPPED.fetch_add(1, Ordering::SeqCst);
+        live().remove(&serial);
+    }
+
+    /// Whether the key with this serial was made and has not been dropped.
+    pub(crate) fn is_live(serial: u64) -> bool {
+        live().contains(&serial)
+    }
+
+    /// Keys made and keys dropped so far, in the whole process.
+    pub(crate) fn totals() -> (u64, u64) {
+        (
+            CREATED.load(Ordering::SeqCst),
+            DROPPED.load(Ordering::SeqCst),
+        )
+    }
+}
+
+/// Tests only: count the drop of every [`EphemeralKemKey`] ([`kem_keys`]).
+/// The wipe itself is `paraxiom_pqc`'s: the `dk` field drops right after
+/// this.
+#[cfg(test)]
+impl Drop for EphemeralKemKey {
+    fn drop(&mut self) {
+        kem_keys::dropped(self.serial);
+    }
+}
+
+/// A throwaway ML-KEM-768 key pair and one ciphertext to it, made once per
+/// relay session, so that the relay spends the same ML-KEM work at every
+/// COMMIT whether or not the step uses fresh ML-KEM material
+/// (`docs/KEY-SCHEDULE.md` §6, "Constant ML-KEM work"): a COMMIT sealed
+/// without an offer of the peer's encapsulates to [`Self::encapsulation_key`],
+/// and a COMMIT opened without the KEM flag decapsulates
+/// [`Self::decapsulate_and_discard`]. What either produces is wiped and
+/// dropped: it never enters a key, and nothing of it goes on the wire.
+///
+/// Unlike an [`EphemeralKemKey`], this key decapsulates many times: it
+/// protects nothing, since nothing is ever encapsulated to it that matters.
+pub struct ThrowawayKem {
+    kem: KemAlg,
+    ek_bytes: Vec<u8>,
+    dk: KemKeyHandle,
+    ciphertext: Vec<u8>,
+}
+
+impl ThrowawayKem {
+    /// One key generation and one encapsulation, whose shared secret is
+    /// wiped at once.
+    pub fn new() -> Result<Self> {
+        Self::new_of(KemAlg::MlKem768)
+    }
+
+    /// The same, of `kem`: [`Self::new`] makes an ML-KEM-768 one.
+    pub fn new_of(kem: KemAlg) -> Result<Self> {
+        let (dk, ek_bytes) = provider::current()
+            .generate_kem_key(kem.backend())
+            .map_err(|e| anyhow!("{} keygen: {e:#}", kem.name()))?;
+        #[cfg(test)]
+        ml_kem_calls::key_generation();
+        let (ciphertext, mut ss) = encapsulate_to_of(kem, &ek_bytes)?;
+        ss.zeroize();
+        Ok(Self {
+            kem,
+            ek_bytes,
+            dk,
+            ciphertext,
+        })
+    }
+
+    /// The throwaway encapsulation key, for [`encapsulate_to`] when a COMMIT
+    /// has no offer of the peer's to encapsulate to.
+    pub fn encapsulation_key(&self) -> &[u8] {
+        &self.ek_bytes
+    }
+
+    /// Decapsulate the throwaway ciphertext under the throwaway key, through
+    /// the same code as [`EphemeralKemKey::decapsulate`], and wipe the
+    /// result.
+    pub fn decapsulate_and_discard(&self) -> Result<()> {
+        let mut ss = decapsulate_under(&self.dk, self.kem, &self.ciphertext)?;
+        ss.zeroize();
+        Ok(())
     }
 }
 
@@ -252,31 +489,41 @@ impl EphemeralKemKey {
 /// ciphertext (for the wire) and the shared secret.
 ///
 /// Rejects encapsulation keys of the wrong length (must be exactly
-/// [`ML_KEM_768_EK_LEN`]). This is defense-in-depth — `paraxiom-pqc`'s
-/// `ml_kem` will also reject malformed keys, but we want a clear error
-/// at the protocol layer before the cost of attempted encapsulation.
+/// [`ML_KEM_768_EK_LEN`]). This is defense-in-depth — the provider will
+/// also reject malformed keys, but we want a clear error at the protocol
+/// layer before the cost of attempted encapsulation.
 pub fn encapsulate_to(client_ek_bytes: &[u8]) -> Result<(Vec<u8>, [u8; 32])> {
-    if client_ek_bytes.len() != ML_KEM_768_EK_LEN {
+    encapsulate_to_of(KemAlg::MlKem768, client_ek_bytes)
+}
+
+/// [`encapsulate_to`] for an encapsulation key of `kem`, which must be
+/// exactly `kem.ek_len()` bytes: the ciphertext, `kem.ct_len()` bytes, and
+/// the shared secret.
+pub fn encapsulate_to_of(kem: KemAlg, ek_bytes: &[u8]) -> Result<(Vec<u8>, [u8; 32])> {
+    if ek_bytes.len() != kem.ek_len() {
         return Err(anyhow!(
-            "ML-KEM-768 EK wrong size: expected {} bytes, got {}",
-            ML_KEM_768_EK_LEN,
-            client_ek_bytes.len()
+            "{} EK wrong size: expected {} bytes, got {}",
+            kem.name(),
+            kem.ek_len(),
+            ek_bytes.len()
         ));
     }
-    let ek = EncapsulationKey {
-        algorithm: KEM_ALG,
-        bytes: client_ek_bytes.to_vec(),
-    };
-    let (ct, ss) = kem::encapsulate(&ek).map_err(|e| anyhow!("ML-KEM encapsulate: {e:?}"))?;
-    if ss.bytes.len() != ML_KEM_768_SS_LEN {
+    // The provider gives the 32 bytes of an ML-KEM shared secret or an
+    // error, and wipes its own copy when `ss` is dropped below.
+    let (ct, ss) = provider::current()
+        .encapsulate(kem.backend(), ek_bytes)
+        .map_err(|e| anyhow!("{} encapsulate: {e:#}", kem.name()))?;
+    if ct.len() != kem.ct_len() {
         return Err(anyhow!(
-            "ML-KEM shared secret wrong size: {}",
-            ss.bytes.len()
+            "{} encapsulate returned a {}-byte ciphertext, expected {}",
+            kem.name(),
+            ct.len(),
+            kem.ct_len()
         ));
     }
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&ss.bytes);
-    Ok((ct.bytes, out))
+    #[cfg(test)]
+    ml_kem_calls::encapsulation();
+    Ok((ct, *ss))
 }
 
 /// Hash the handshake transcript. Both sides compute this over the same bytes
@@ -288,49 +535,36 @@ pub fn transcript_hash(
     server_falcon_pk: &[u8],
     kem_ciphertext: &[u8],
 ) -> [u8; 32] {
-    let mut h = Sha3_256::new();
-    h.update(b"pqtg-transcript-v2");
-    h.update(client_random);
-    h.update(server_random);
-    h.update((client_kem_ek.len() as u32).to_be_bytes());
-    h.update(client_kem_ek);
-    h.update((server_falcon_pk.len() as u32).to_be_bytes());
-    h.update(server_falcon_pk);
-    h.update((kem_ciphertext.len() as u32).to_be_bytes());
-    h.update(kem_ciphertext);
-    let digest = h.finalize();
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&digest);
-    out
+    provider::current().sha3_256(&[
+        b"pqtg-transcript-v2",
+        client_random,
+        server_random,
+        &(client_kem_ek.len() as u32).to_be_bytes(),
+        client_kem_ek,
+        &(server_falcon_pk.len() as u32).to_be_bytes(),
+        server_falcon_pk,
+        &(kem_ciphertext.len() as u32).to_be_bytes(),
+        kem_ciphertext,
+    ])
 }
 
 /// Derive the AES-256-GCM session key from the ML-KEM shared secret and the
 /// transcript hash. Both sides arrive at the same key iff KEM agreement and
 /// transcript agreement both hold.
 pub fn derive_session_key(kem_secret: &[u8; 32], transcript: &[u8; 32]) -> [u8; 32] {
-    let mut h = Sha3_256::new();
-    h.update(SESSION_KDF_LABEL);
-    h.update(kem_secret);
-    h.update(transcript);
-    let digest = h.finalize();
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&digest);
-    out
+    provider::current().sha3_256(&[SESSION_KDF_LABEL, kem_secret, transcript])
 }
 
 /// Mix a QKD key with the PQC shared secret. Output is unconditionally 32
 /// bytes regardless of QKD key size. If either input is compromised, the
 /// other still provides security (hybrid).
 pub fn mix_keys(qkd_key: &[u8], pqc_key: &[u8; 32]) -> [u8; 32] {
-    let mut h = Sha3_256::new();
-    h.update(KEY_MIXING_LABEL);
-    h.update((qkd_key.len() as u32).to_be_bytes());
-    h.update(qkd_key);
-    h.update(pqc_key);
-    let digest = h.finalize();
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&digest);
-    out
+    provider::current().sha3_256(&[
+        KEY_MIXING_LABEL,
+        &(qkd_key.len() as u32).to_be_bytes(),
+        qkd_key,
+        pqc_key,
+    ])
 }
 
 /// v3 transcript hash (PROTOCOL-V3-QKD-KEYID.md §4).
@@ -445,9 +679,14 @@ pub fn derive_v3_session_key(
         .finish(&kdf::GATEWAY_V3_SESSION_KEY)
 }
 
+/// `N` random bytes from the provider's random source. It stops the thread
+/// when the source fails, as it did when it called the operating system's
+/// source itself: a handshake does not go on with a random it could not draw.
 pub fn random_bytes<const N: usize>() -> [u8; N] {
     let mut bytes = [0u8; N];
-    OsRng.fill_bytes(&mut bytes);
+    provider::current()
+        .fill_random(&mut bytes)
+        .expect("the provider's random source");
     bytes
 }
 
@@ -456,6 +695,8 @@ pub fn random_bytes<const N: usize>() -> [u8; N] {
 /// client-to-server key and opens with the server-to-client key, the server
 /// the reverse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// Verus reads the types of a session's fields, this one among them.
+#[cfg_attr(verus_only, verus_verify)]
 pub enum Role {
     /// Constructed by clients through the library; the gateway binary is
     /// always the server end, hence the bin-side allow.
@@ -512,10 +753,104 @@ pub fn derive_direction_keys(session_key: &[u8; 32], version: HandshakeVersion) 
 /// The nonce of the frame at position `counter` in one direction: four zero
 /// bytes, then the counter as a big-endian u64. Each direction counts from 0
 /// under its own key.
+///
+/// The eight bytes are written out one by one, and not with
+/// `u64::to_be_bytes`, because Verus checks this body and cannot be given a
+/// specification of that function of the standard library. A unit test
+/// compares the two, and the Kani harness `a_session_nonce_is_injective`
+/// reads the eight bytes back as the counter, for every counter.
+///
+/// Checked by Verus: the bytes are `nonce_of(counter)` (`src/session_spec.rs`),
+/// where two different counters are proved to give two different nonces.
+#[cfg_attr(verus_only, verus_spec(nonce => ensures nonce@ == nonce_of(counter)))]
 pub fn session_nonce(counter: u64) -> [u8; 12] {
-    let mut nonce = [0u8; 12];
-    nonce[4..].copy_from_slice(&counter.to_be_bytes());
-    nonce
+    [
+        0,
+        0,
+        0,
+        0,
+        (counter >> 56) as u8,
+        (counter >> 48) as u8,
+        (counter >> 40) as u8,
+        (counter >> 32) as u8,
+        (counter >> 24) as u8,
+        (counter >> 16) as u8,
+        (counter >> 8) as u8,
+        counter as u8,
+    ]
+}
+
+/// The length field of a signed frame: a length on four bytes, most
+/// significant first.
+///
+/// Written out byte by byte, and not with `u32::to_be_bytes`, for the same
+/// reason as [`session_nonce`]. A unit test compares the two.
+///
+/// Checked by Verus: the bytes are `be32_of(len)` (`src/session_spec.rs`),
+/// where two different lengths are proved to give two different fields.
+#[cfg_attr(verus_only, verus_spec(field => ensures field@ == be32_of(len)))]
+fn length_field(len: u32) -> [u8; 4] {
+    [
+        (len >> 24) as u8,
+        (len >> 16) as u8,
+        (len >> 8) as u8,
+        len as u8,
+    ]
+}
+
+/// The length a length field holds: the reverse of [`length_field`], written
+/// out and not with `u32::from_be_bytes`, for the same reason. A unit test
+/// compares the two.
+///
+/// Checked by Verus: the four bytes are the field of the length that comes
+/// back.
+#[cfg_attr(verus_only, verus_spec(len => ensures be32_of(len) == field@))]
+fn length_from_field(field: [u8; 4]) -> u32 {
+    #[cfg(verus_only)]
+    proof! {
+        four_bytes_are_one_length(field[0], field[1], field[2], field[3]);
+        assert(field@ =~= seq![field[0], field[1], field[2], field[3]]);
+    }
+    ((field[0] as u32) << 24)
+        | ((field[1] as u32) << 16)
+        | ((field[2] as u32) << 8)
+        | (field[3] as u32)
+}
+
+/// In a payload laid out as `len(4) || data || signature`: the length of the
+/// data, if the length field claims no more than what follows it. `None` when
+/// the payload has no room for the field, or the field claims more than the
+/// payload holds.
+///
+/// The comparison is made on what is left after the field (`payload_len - 4`).
+/// It was first written as `payload_len < 4 + declared`, and that sum
+/// overflows where a `usize` has 32 bits, for the four largest values of the
+/// field: the function then panicked on a frame from the authenticated peer.
+/// It could not where a `usize` has 64 bits, which is all the gateway is
+/// built for.
+///
+/// Checked by Verus, for every payload length and every value of the field,
+/// and for a `usize` of 32 bits as of 64: no step overflows; a length comes
+/// back only when the field and the data fit in the payload, and it is the
+/// field's value; `None` comes back only when they do not fit.
+#[cfg_attr(verus_only, verus_spec(r =>
+    ensures
+        match r {
+            Some(data_len) => data_len == declared && 4 + data_len <= payload_len,
+            None => payload_len < 4 + declared,
+        },
+))]
+fn framed_data_len(payload_len: usize, declared: u32) -> Option<usize> {
+    if payload_len < 4 {
+        return None;
+    }
+    let after_the_field = payload_len - 4;
+    let declared = declared as usize;
+    if after_the_field < declared {
+        None
+    } else {
+        Some(declared)
+    }
 }
 
 /// An established gateway session (wire `2.1` and `3.2`): AES-256-GCM with
@@ -534,11 +869,13 @@ pub fn session_nonce(counter: u64) -> [u8; 12] {
 ///   TCP delivers in order, so a replayed, reordered or dropped frame is
 ///   refused before decryption, and the receive counter moves only when a
 ///   frame authenticates, so a refused frame leaves the session where it was.
+#[cfg_attr(verus_only, verus_verify)]
 pub struct PqSession {
-    /// Seals what this end sends.
-    send: Aes256Gcm,
+    /// Seals what this end sends. The provider holds the cipher
+    /// (`src/provider.rs`).
+    send: AeadKey,
     /// Opens what this end receives.
-    recv: Aes256Gcm,
+    recv: AeadKey,
     role: Role,
     pub session_id: [u8; 32],
     /// Counter of the next frame this end seals.
@@ -587,19 +924,42 @@ impl PqSession {
             ));
         }
         let keys = derive_direction_keys(session_key, version);
+        Ok(Self::with_keys(&keys, role, session_id, remote_falcon_pk))
+    }
+
+    /// One end of a wire `4.0` session, from the two record keys its key
+    /// schedule gives (`src/wire4.rs`). It holds no key of the peer: no
+    /// message of a `4.0` session carries a signature, so
+    /// [`Self::decrypt_and_verify`] refuses every frame of such a session.
+    /// `src/session4.rs` wraps it and offers neither signing function.
+    // The binary speaks no wire 4.0 yet, hence the allow.
+    #[allow(dead_code)]
+    pub fn without_peer_key(keys: &DirectionKeys, role: Role, session_id: [u8; 32]) -> Self {
+        Self::with_keys(keys, role, session_id, Vec::new())
+    }
+
+    /// The one place a session is built: the end decides which key seals
+    /// and which opens, and both counters start at 0.
+    fn with_keys(
+        keys: &DirectionKeys,
+        role: Role,
+        session_id: [u8; 32],
+        remote_falcon_pk: Vec<u8>,
+    ) -> Self {
         let (send_key, recv_key) = match role {
             Role::Client => (&keys.c2s, &keys.s2c),
             Role::Server => (&keys.s2c, &keys.c2s),
         };
-        Ok(Self {
-            send: Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(send_key)),
-            recv: Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(recv_key)),
+        let provider = provider::current();
+        Self {
+            send: provider.aead_key(send_key),
+            recv: provider.aead_key(recv_key),
             role,
             session_id,
             send_counter: 0,
             recv_counter: 0,
             remote_falcon_pk,
-        })
+        }
     }
 
     /// Which end of the session this is. Library API for clients and tests;
@@ -613,6 +973,28 @@ impl PqSession {
     /// and the nonce it used. The counter advances only when a frame is
     /// produced, so the peer sees no gap, and the last counter value is never
     /// used: exhaustion is an error, not a wrap.
+    ///
+    /// Checked by Verus, for every state and every plaintext, whatever the
+    /// cipher answers: the receiving side, both keys, the role and the
+    /// peer's key are untouched; a frame comes back only below the last
+    /// counter value, with the nonce of the counter, as the cipher's answer
+    /// for this plaintext under the sending key and that nonce, and the
+    /// counter is then one more; on an error the counter has not moved.
+    #[cfg_attr(verus_only, verus_spec(r =>
+        ensures
+            final(self).accepted() == old(self).accepted(),
+            final(self).send_key() == old(self).send_key(),
+            final(self).recv_key() == old(self).recv_key(),
+            final(self).spec_role() == old(self).spec_role(),
+            final(self).peer_key() == old(self).peer_key(),
+            match r {
+                Ok((frame, nonce)) => old(self).sealed() < u64::MAX
+                    && nonce@ == nonce_of(old(self).sealed())
+                    && sealed_by(old(self).send_key(), nonce@, plaintext@, frame@)
+                    && final(self).sealed() == old(self).sealed() + 1,
+                Err(_) => final(self).sealed() == old(self).sealed(),
+            },
+    ))]
     pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<(Vec<u8>, [u8; 12])> {
         let nonce_bytes = session_nonce(self.send_counter);
         let next = self
@@ -621,7 +1003,7 @@ impl PqSession {
             .ok_or_else(|| anyhow!("Send counter exhausted; re-establish the session"))?;
         let ciphertext = self
             .send
-            .encrypt(Nonce::from_slice(&nonce_bytes), plaintext)
+            .seal(&nonce_bytes, plaintext)
             .map_err(|_| anyhow!("Encryption failed"))?;
         self.send_counter = next;
         Ok((ciphertext, nonce_bytes))
@@ -632,6 +1014,28 @@ impl PqSession {
     /// A frame this end sealed itself fails authentication here, being under
     /// the other direction's key. The receive counter advances only when the
     /// frame authenticates, and never wraps.
+    ///
+    /// Checked by Verus, for every state, frame and nonce, whatever the
+    /// cipher answers: the sending side, both keys, the role and the peer's
+    /// key are untouched; a plaintext comes back only below the last counter
+    /// value, only for the nonce of the counter, as the cipher's answer for
+    /// this frame under the receiving key and that nonce, and the counter is
+    /// then one more; on an error the counter has not moved.
+    #[cfg_attr(verus_only, verus_spec(r =>
+        ensures
+            final(self).sealed() == old(self).sealed(),
+            final(self).send_key() == old(self).send_key(),
+            final(self).recv_key() == old(self).recv_key(),
+            final(self).spec_role() == old(self).spec_role(),
+            final(self).peer_key() == old(self).peer_key(),
+            match r {
+                Ok(plaintext) => old(self).accepted() < u64::MAX
+                    && nonce@ == nonce_of(old(self).accepted())
+                    && opened_by(old(self).recv_key(), nonce@, ciphertext@, plaintext@)
+                    && final(self).accepted() == old(self).accepted() + 1,
+                Err(_) => final(self).accepted() == old(self).accepted(),
+            },
+    ))]
     pub fn decrypt(&mut self, ciphertext: &[u8], nonce: &[u8; 12]) -> Result<Vec<u8>> {
         if *nonce != session_nonce(self.recv_counter) {
             return Err(anyhow!(
@@ -644,23 +1048,78 @@ impl PqSession {
             .ok_or_else(|| anyhow!("Receive counter exhausted; re-establish the session"))?;
         let plaintext = self
             .recv
-            .decrypt(Nonce::from_slice(nonce), ciphertext)
+            .open(nonce, ciphertext)
             .map_err(|_| anyhow!("Decryption failed"))?;
         self.recv_counter = next;
         Ok(plaintext)
     }
 
     /// Sign with Falcon, then encrypt. Wire format: nonce(12) || E(len(4) || data || sig)
-    pub fn sign_and_encrypt(&mut self, data: &[u8], signing_key: &SigningKey) -> Result<Vec<u8>> {
-        let sig = sign::sign(signing_key, data).map_err(|e| anyhow!("Sign: {e:?}"))?;
-        let mut payload = Vec::with_capacity(4 + data.len() + sig.bytes.len());
-        payload.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    /// The signature goes through `crate::signing::sign` like every other.
+    ///
+    /// Data longer than the four-byte length field can say (4 GiB) is
+    /// refused before anything is signed. Until 2026-11-14 its length was cut
+    /// to four bytes without a word; no caller sends anything near that size.
+    ///
+    /// Checked by Verus, for every state, data and key, whatever the signing
+    /// layer and the cipher answer: the receiving side, both keys, the role
+    /// and the peer's key are untouched; a frame comes back only for data
+    /// that fits the length field, and it is the nonce of the sending
+    /// counter, then the cipher's answer for the length, the data and a
+    /// signature the signing layer made for this data with this key, as a
+    /// key response at the server end and as a request at the client end;
+    /// the counter is then one more; on an error it has not moved. The lines
+    /// marked `verus_only` in the body are steps of the proof: a normal build
+    /// does not have them.
+    #[cfg_attr(verus_only, verus_spec(r =>
+        ensures
+            final(self).accepted() == old(self).accepted(),
+            final(self).send_key() == old(self).send_key(),
+            final(self).recv_key() == old(self).recv_key(),
+            final(self).spec_role() == old(self).spec_role(),
+            final(self).peer_key() == old(self).peer_key(),
+            match r {
+                Ok(out) => {
+                    &&& data@.len() <= u32::MAX
+                    &&& old(self).sealed() < u64::MAX
+                    &&& final(self).sealed() == old(self).sealed() + 1
+                    &&& sealed_as_signed(
+                        old(self).send_key(),
+                        old(self).sealed(),
+                        *signing_key,
+                        site_of(old(self).spec_role()),
+                        data@,
+                        out@,
+                    )
+                },
+                Err(_) => final(self).sealed() == old(self).sealed(),
+            },
+    ))]
+    pub fn sign_and_encrypt(&mut self, data: &[u8], signing_key: &KeyHandle) -> Result<Vec<u8>> {
+        let Ok(data_len) = u32::try_from(data.len()) else {
+            return Err(anyhow!("Data too long for a signed frame"));
+        };
+        let site = match self.role {
+            Role::Server => SignSite::GatewayKeyResponse,
+            Role::Client => SignSite::GatewayClientRequest,
+        };
+        let sig = signing::sign(signing_key, data, site)?;
+        // The two capacities are hints. They saturate, so that no sum of
+        // lengths can overflow, however long the signature claims to be.
+        let mut payload =
+            Vec::with_capacity(4usize.saturating_add(data.len()).saturating_add(sig.len()));
+        payload.extend_from_slice(&length_field(data_len));
         payload.extend_from_slice(data);
-        payload.extend_from_slice(&sig.bytes);
+        payload.extend_from_slice(&sig);
         let (ciphertext, nonce) = self.encrypt(&payload)?;
-        let mut out = Vec::with_capacity(12 + ciphertext.len());
+        let mut out = Vec::with_capacity(12usize.saturating_add(ciphertext.len()));
         out.extend_from_slice(&nonce);
         out.extend_from_slice(&ciphertext);
+        #[cfg(verus_only)]
+        proof! {
+            assert(payload@ =~= signed_payload(data@, sig@));
+            assert(out@ =~= nonce@ + ciphertext@);
+        }
         Ok(out)
     }
 
@@ -668,6 +1127,52 @@ impl PqSession {
     /// Falcon signature inside it. Sequencing and direction are enforced by
     /// [`Self::decrypt`]; a bad inner signature is an error the caller must
     /// treat as fatal for the session.
+    ///
+    /// Checked by Verus, for every state and every frame, whatever the
+    /// cipher and the signature check answer: the sending side, both keys,
+    /// the role and the peer's key are untouched; data comes back only from
+    /// a frame whose first twelve bytes are the nonce of the receiving
+    /// counter, which the cipher opened to exactly a length, that data and a
+    /// signature, and whose signature the check accepted for that data under
+    /// the peer's key; the counter is then one more. A frame that is refused
+    /// has moved nothing, or it is a frame the cipher opened at the expected
+    /// position (the counter is then one more: the position is used up, and
+    /// the caller ends the session).
+    #[cfg_attr(verus_only, verus_spec(r =>
+        ensures
+            final(self).sealed() == old(self).sealed(),
+            final(self).send_key() == old(self).send_key(),
+            final(self).recv_key() == old(self).recv_key(),
+            final(self).spec_role() == old(self).spec_role(),
+            final(self).peer_key() == old(self).peer_key(),
+            r is Err ==> final(self).accepted() == old(self).accepted() || {
+                &&& final(self).accepted() == old(self).accepted() + 1
+                &&& encrypted@.len() >= 12
+                &&& encrypted@.subrange(0, 12) == nonce_of(old(self).accepted())
+                &&& exists|payload: Seq<u8>| opened_by(
+                    old(self).recv_key(),
+                    nonce_of(old(self).accepted()),
+                    encrypted@.subrange(12, encrypted@.len() as int),
+                    payload,
+                )
+            },
+            r is Ok ==> {
+                &&& encrypted@.len() >= 12
+                &&& encrypted@.subrange(0, 12) == nonce_of(old(self).accepted())
+                &&& old(self).accepted() < u64::MAX
+                &&& final(self).accepted() == old(self).accepted() + 1
+            },
+            r matches Ok(data) ==> {
+                &&& data@.len() <= u32::MAX
+                &&& opened_as_signed(
+                    old(self).recv_key(),
+                    old(self).accepted(),
+                    encrypted@.subrange(12, encrypted@.len() as int),
+                    old(self).peer_key(),
+                    data@,
+                )
+            },
+    ))]
     pub fn decrypt_and_verify(&mut self, encrypted: &[u8]) -> Result<Vec<u8>> {
         if encrypted.len() < 12 {
             return Err(anyhow!("Invalid encrypted data: too short"));
@@ -676,29 +1181,57 @@ impl PqSession {
         let mut nonce_arr = [0u8; 12];
         nonce_arr.copy_from_slice(nonce);
         let payload = self.decrypt(ciphertext, &nonce_arr)?;
+        #[cfg(verus_only)]
+        proof! {
+            assert(encrypted@.subrange(0, 12) =~= nonce_arr@);
+            assert(encrypted@.subrange(12, encrypted@.len() as int) =~= ciphertext@);
+        }
         if payload.len() < 4 {
             return Err(anyhow!("Invalid payload: missing length prefix"));
         }
-        let data_len =
-            u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]) as usize;
-        if payload.len() < 4 + data_len {
+        let declared = length_from_field([payload[0], payload[1], payload[2], payload[3]]);
+        let Some(data_len) = framed_data_len(payload.len(), declared) else {
             return Err(anyhow!("Invalid payload length"));
-        }
-        let data = &payload[4..4 + data_len];
-        let sig_bytes = &payload[4 + data_len..];
+        };
+        // `data_len` is at most what follows the length field, so the split
+        // is inside the payload, and no sum of lengths is made here.
+        let (data, sig_bytes) = payload[4..].split_at(data_len);
         let ok = PqKeyExchange::verify_falcon(data, sig_bytes, &self.remote_falcon_pk)?;
         if !ok {
             return Err(anyhow!("Signature verification failed"));
         }
-        Ok(data.to_vec())
+        let out = data.to_vec();
+        #[cfg(verus_only)]
+        proof! {
+            assert(out@ =~= data@);
+            assert(payload@ =~= signed_payload(data@, sig_bytes@));
+            assert(falcon_check_said_yes(old(self).peer_key(), out@, sig_bytes@));
+            assert(opened_by(
+                old(self).recv_key(),
+                nonce_of(old(self).accepted()),
+                encrypted@.subrange(12, encrypted@.len() as int),
+                signed_payload(out@, sig_bytes@),
+            ));
+        }
+        Ok(out)
     }
 }
 
-/// Borrow the long-lived Falcon signing key. Used by the proxy server to
-/// sign the handshake transcript and per-message session payloads.
+/// Borrow the handle on the long-lived Falcon signing key. Used by the proxy
+/// server to sign the handshake transcript and per-message session payloads.
+/// A handle, not the key: the holder can ask for signatures with it, through
+/// `signing::sign`, and cannot read it.
 impl PqKeyExchange {
-    pub fn falcon_signing_key(&self) -> &SigningKey {
+    pub fn falcon_signing_key(&self) -> &KeyHandle {
         &self.sig_sk
+    }
+
+    /// The handle on the long-lived SLH-DSA signing key. For the key
+    /// commands (`src/keycli.rs`), which copy the identity's two keys into
+    /// the key store as its legacy pair; what signs with this key goes
+    /// through [`Self::sign_hash_based`].
+    pub(crate) fn hash_signing_key(&self) -> &KeyHandle {
+        &self.hash_sk
     }
 }
 
@@ -740,19 +1273,23 @@ fn algo_from_tag(tag: u8) -> Result<SignAlgorithm> {
     }
 }
 
-fn write_keypair(buf: &mut Vec<u8>, sk: &SigningKey, vk: &VerificationKey) -> Result<()> {
-    if sk.algorithm != vk.algorithm {
+fn write_keypair(buf: &mut Vec<u8>, sk: &KeyHandle, vk: &VerificationKey) -> Result<()> {
+    if sk.algorithm() != vk.algorithm {
         return Err(anyhow!(
             "Identity persistence: SK and VK algorithms disagree ({:?} vs {:?})",
-            sk.algorithm,
+            sk.algorithm(),
             vk.algorithm
         ));
     }
-    buf.push(algo_tag(sk.algorithm)?);
+    buf.push(algo_tag(sk.algorithm())?);
+    // The one place the key's bytes come back out of the provider: to be
+    // written to the identity file. A provider whose keys live in a module
+    // refuses here, and such an identity has no file to write.
+    let secret = provider::current().export_signing_key(sk)?;
     let sk_len =
-        u32::try_from(sk.bytes.len()).map_err(|_| anyhow!("SK too large for u32 length prefix"))?;
+        u32::try_from(secret.len()).map_err(|_| anyhow!("SK too large for u32 length prefix"))?;
     buf.extend_from_slice(&sk_len.to_be_bytes());
-    buf.extend_from_slice(&sk.bytes);
+    buf.extend_from_slice(&secret);
     let vk_len =
         u32::try_from(vk.bytes.len()).map_err(|_| anyhow!("VK too large for u32 length prefix"))?;
     buf.extend_from_slice(&vk_len.to_be_bytes());
@@ -822,16 +1359,13 @@ fn read_length_prefixed(buf: &[u8], cursor: &mut usize) -> Result<Vec<u8>> {
 /// where `SHA3-256(server_hello.falcon_vk ‖ server_hello.slh_dsa_vk)`
 /// does not match.
 pub fn compute_identity_fingerprint(falcon_vk: &[u8], slh_dsa_vk: &[u8]) -> [u8; 32] {
-    let mut h = Sha3_256::new();
-    h.update(b"pqtg-identity-fingerprint-v1");
-    h.update((falcon_vk.len() as u32).to_be_bytes());
-    h.update(falcon_vk);
-    h.update((slh_dsa_vk.len() as u32).to_be_bytes());
-    h.update(slh_dsa_vk);
-    let digest = h.finalize();
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&digest);
-    out
+    provider::current().sha3_256(&[
+        b"pqtg-identity-fingerprint-v1",
+        &(falcon_vk.len() as u32).to_be_bytes(),
+        falcon_vk,
+        &(slh_dsa_vk.len() as u32).to_be_bytes(),
+        slh_dsa_vk,
+    ])
 }
 
 /// Render a fingerprint as `SHA3-256:<base64-no-pad>` for human display
@@ -895,10 +1429,13 @@ impl PqKeyExchange {
                 "Identity Falcon-512 public key is malformed (expected {FALCON_512_VK_LEN} bytes with header 0x{FALCON_512_VK_HEADER:02X})"
             ));
         }
+        // Checked: hand the two keys to the provider. From here on this
+        // identity holds handles.
+        let provider = provider::current();
         Ok(Self {
-            sig_sk,
+            sig_sk: provider.import_signing_key(SIG_ALG, &sig_sk.bytes)?,
             sig_vk,
-            hash_sk,
+            hash_sk: provider.import_signing_key(HASH_ALG, &hash_sk.bytes)?,
             hash_vk,
         })
     }
@@ -1146,6 +1683,168 @@ mod tests {
         }
     }
 
+    /// The nonce is four zero bytes, then the counter with its most
+    /// significant byte first, as `u64::to_be_bytes` gives it: at the edges
+    /// of every byte and for every single bit.
+    #[test]
+    fn the_nonce_is_four_zero_bytes_then_the_counter_big_endian() {
+        let mut counters = vec![
+            0u64,
+            1,
+            0xff,
+            0x100,
+            0xffff_ffff,
+            0x1_0000_0000,
+            0x0102_0304_0506_0708,
+            u64::MAX - 1,
+            u64::MAX,
+        ];
+        for bit in 0..64 {
+            counters.push(1u64 << bit);
+            counters.push((1u64 << bit) - 1);
+            counters.push(!(1u64 << bit));
+        }
+        for counter in counters {
+            let nonce = session_nonce(counter);
+            assert_eq!(nonce[..4], [0u8; 4], "counter {counter:#x}");
+            assert_eq!(nonce[4..], counter.to_be_bytes(), "counter {counter:#x}");
+        }
+        assert_eq!(
+            session_nonce(0x0102_0304_0506_0708),
+            [0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]
+        );
+    }
+
+    /// The length field of a signed frame is held to what the payload has
+    /// after it, at every edge, and its largest values are refused: those are
+    /// the ones the first comparison added 4 to.
+    #[test]
+    fn the_length_field_is_held_to_the_payload() {
+        // No room for the field itself.
+        for payload_len in 0..4 {
+            assert_eq!(framed_data_len(payload_len, 0), None);
+        }
+        // Room for the field and nothing else: only empty data fits.
+        assert_eq!(framed_data_len(4, 0), Some(0));
+        assert_eq!(framed_data_len(4, 1), None);
+        // An exact fit, one byte short, one byte spare.
+        assert_eq!(framed_data_len(104, 100), Some(100));
+        assert_eq!(framed_data_len(103, 100), None);
+        assert_eq!(framed_data_len(105, 100), Some(100));
+        // The largest values of the field.
+        for declared in [
+            u32::MAX - 4,
+            u32::MAX - 3,
+            u32::MAX - 2,
+            u32::MAX - 1,
+            u32::MAX,
+        ] {
+            assert_eq!(framed_data_len(4, declared), None, "{declared}");
+            assert_eq!(framed_data_len(1 << 20, declared), None, "{declared}");
+        }
+    }
+
+    /// A signed frame whose length field claims more than the frame holds is
+    /// refused, up to the largest value of the field, and so is a frame with
+    /// no room for the field. The receiver's session goes on: the frame was
+    /// authentic, so its counter moved.
+    #[test]
+    fn a_frame_with_an_inflated_length_field_is_refused() {
+        for declared in [5u32, 1 << 16, u32::MAX - 4, u32::MAX - 3, u32::MAX] {
+            let (mut client, mut server) = session_pair(HandshakeVersion::V3);
+            let mut payload = declared.to_be_bytes().to_vec();
+            payload.extend_from_slice(b"data");
+            let (ct, nonce) = client.encrypt(&payload).unwrap();
+            let frame = [nonce.as_slice(), ct.as_slice()].concat();
+            let err = server.decrypt_and_verify(&frame).unwrap_err().to_string();
+            assert_eq!(err, "Invalid payload length", "declared {declared}");
+        }
+
+        let (mut client, mut server) = session_pair(HandshakeVersion::V3);
+        let (ct, nonce) = client.encrypt(b"abc").unwrap();
+        let frame = [nonce.as_slice(), ct.as_slice()].concat();
+        let err = server.decrypt_and_verify(&frame).unwrap_err().to_string();
+        assert_eq!(err, "Invalid payload: missing length prefix");
+    }
+
+    /// The length field is the length with its most significant byte first,
+    /// as `u32::to_be_bytes` gives it, and it reads back as
+    /// `u32::from_be_bytes` reads it: at the edges of every byte and for
+    /// every single bit.
+    #[test]
+    fn the_length_field_is_the_length_big_endian_and_reads_back() {
+        let mut lengths = vec![
+            0u32,
+            1,
+            0xff,
+            0x100,
+            0xffff,
+            0x1_0000,
+            0x0102_0304,
+            u32::MAX - 1,
+            u32::MAX,
+        ];
+        for bit in 0..32 {
+            lengths.push(1u32 << bit);
+            lengths.push((1u32 << bit) - 1);
+            lengths.push(!(1u32 << bit));
+        }
+        for len in lengths {
+            let field = length_field(len);
+            assert_eq!(field, len.to_be_bytes(), "length {len:#x}");
+            assert_eq!(length_from_field(field), len, "length {len:#x}");
+            assert_eq!(
+                length_from_field(field),
+                u32::from_be_bytes(field),
+                "length {len:#x}"
+            );
+        }
+        assert_eq!(length_field(0x0102_0304), [1, 2, 3, 4]);
+        assert_eq!(length_from_field([1, 2, 3, 4]), 0x0102_0304);
+    }
+
+    /// What `sign_and_encrypt` puts under the cipher: the length of the data
+    /// on four bytes as `u32::to_be_bytes` writes it, the data, then a
+    /// signature that verifies for the data. Read here with the plain
+    /// `decrypt`, so that the layout is held by something other than the
+    /// function that reads it back.
+    #[test]
+    fn a_signed_frame_holds_the_length_the_data_and_the_signature() {
+        let id = PqKeyExchange::new().unwrap();
+        let (mut client, mut server) = session_pair(HandshakeVersion::V3);
+        for data in [&b""[..], &b"k"[..], &[0x5a_u8; 300][..]] {
+            let frame = client
+                .sign_and_encrypt(data, id.falcon_signing_key())
+                .unwrap();
+            let (nonce, ct) = frame.split_at(12);
+            let payload = server.decrypt(ct, nonce.try_into().unwrap()).unwrap();
+            assert_eq!(payload[..4], (data.len() as u32).to_be_bytes());
+            assert_eq!(&payload[4..4 + data.len()], data);
+            let sig = &payload[4 + data.len()..];
+            assert!(PqKeyExchange::verify_falcon(data, sig, id.falcon_pk_bytes()).unwrap());
+        }
+    }
+
+    /// Data longer than the length field can say is refused before anything
+    /// is signed or sealed, and the session has not moved: its next frame
+    /// still carries the first nonce. The buffer is asked for zeroed and is
+    /// never read or written, so the system does not back it with memory.
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn data_too_long_for_the_length_field_is_refused() {
+        let id = PqKeyExchange::new().unwrap();
+        let (mut client, _server) = session_pair(HandshakeVersion::V3);
+        let too_long = vec![0u8; u32::MAX as usize + 1];
+        let err = client
+            .sign_and_encrypt(&too_long, id.falcon_signing_key())
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, "Data too long for a signed frame");
+        drop(too_long);
+        let (_, nonce) = client.encrypt(b"next").unwrap();
+        assert_eq!(nonce, session_nonce(0));
+    }
+
     /// Counter-based nonce: encrypting the same plaintext twice must produce
     /// distinct nonces, `session_nonce(0)` then `session_nonce(1)`.
     #[test]
@@ -1350,6 +2049,40 @@ mod tests {
             .sign_and_encrypt(b"forged", client_identity.falcon_signing_key())
             .unwrap();
         assert!(client_session.decrypt_and_verify(&forged).is_err());
+    }
+
+    /// Each signature made here goes through `crate::signing::sign` under
+    /// the site that names it on a fault.
+    #[test]
+    fn each_signature_here_names_its_site_at_the_chokepoint() {
+        use crate::signing::sites;
+        let id = PqKeyExchange::new().unwrap();
+        let peer = PqKeyExchange::new().unwrap();
+        let key = [7u8; 32];
+        let mut server = PqSession::new(
+            &key,
+            HandshakeVersion::V3,
+            Role::Server,
+            [1u8; 32],
+            peer.falcon_pk_bytes().to_vec(),
+        )
+        .unwrap();
+        let mut client = PqSession::new(
+            &key,
+            HandshakeVersion::V3,
+            Role::Client,
+            [1u8; 32],
+            peer.falcon_pk_bytes().to_vec(),
+        )
+        .unwrap();
+        let (_, s) = sites::during(|| server.sign_and_encrypt(b"r", id.falcon_signing_key()));
+        assert_eq!(s, vec![SignSite::GatewayKeyResponse]);
+        let (_, s) = sites::during(|| client.sign_and_encrypt(b"q", id.falcon_signing_key()));
+        assert_eq!(s, vec![SignSite::GatewayClientRequest]);
+        let (_, s) = sites::during(|| id.sign_hash_based(b"checkpoint"));
+        assert_eq!(s, vec![SignSite::AuditCheckpoint]);
+        let (_, s) = sites::during(|| id.sign_transcript(b"library"));
+        assert_eq!(s, vec![SignSite::LibraryCaller]);
     }
 
     #[test]
@@ -1685,12 +2418,16 @@ mod tests {
         let vk = id.falcon_pk_bytes();
         assert_eq!(vk.len(), FALCON_512_VK_LEN);
         assert_eq!(vk[0], 0x09, "Falcon-512 public key header");
-        assert_eq!(id.sig_sk.bytes.len(), 1281);
-        assert_eq!(id.sig_sk.bytes[0], 0x59, "Falcon-512 secret key header");
+        let secret = provider::current().export_signing_key(&id.sig_sk).unwrap();
+        assert_eq!(secret.len(), 1281);
+        assert_eq!(secret[0], 0x59, "Falcon-512 secret key header");
 
         let restored = PqKeyExchange::decode(&id.encode().unwrap()).unwrap();
-        assert_eq!(restored.sig_sk.algorithm, SignAlgorithm::Falcon512);
-        assert_eq!(restored.sig_sk.bytes[0], 0x59);
+        assert_eq!(restored.sig_sk.algorithm(), SignAlgorithm::Falcon512);
+        let secret = provider::current()
+            .export_signing_key(&restored.sig_sk)
+            .unwrap();
+        assert_eq!(secret[0], 0x59);
     }
 
     /// A key of another degree, given where the gateway expects Falcon-512,
@@ -1711,11 +2448,12 @@ mod tests {
             Ok(true)
         ));
 
-        // A real Falcon-1024 key and signature.
-        let kp = sign::keypair(SignAlgorithm::Falcon1024).unwrap();
-        let sig_1024 = sign::sign(&kp.sk, msg).unwrap();
+        // A real Falcon-1024 key and signature (through the chokepoint, like
+        // every signature in this crate).
+        let (key_1024, vk_1024) = provider::fake::key_for_any_algorithm(SignAlgorithm::Falcon1024);
+        let sig_1024 = signing::sign(&key_1024, msg, SignSite::LibraryCaller).unwrap();
         assert!(!matches!(
-            PqKeyExchange::verify_falcon(msg, &sig_1024.bytes, &kp.vk.bytes),
+            PqKeyExchange::verify_falcon(msg, &sig_1024, &vk_1024),
             Ok(true)
         ));
     }
@@ -1746,8 +2484,8 @@ mod tests {
     /// Keys of the right algorithm but the wrong length are refused too.
     #[test]
     fn from_signing_keys_refuses_a_short_falcon_secret_key() {
-        let falcon = sign::keypair(SIG_ALG).unwrap();
-        let slh = sign::keypair(HASH_ALG).unwrap();
+        let falcon = paraxiom_pqc::sign::keypair(SIG_ALG).unwrap();
+        let slh = paraxiom_pqc::sign::keypair(HASH_ALG).unwrap();
         let short = SigningKey {
             algorithm: SIG_ALG,
             bytes: falcon.sk.bytes[..1280].to_vec(),

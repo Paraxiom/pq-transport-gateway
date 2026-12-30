@@ -9,8 +9,9 @@ license = "GPL-3.0-only"
 # Standalone, like fuzz/: never part of the gateway's own build.
 [workspace]
 
-# src/crypto.rs and src/kdf.rs are compiled verbatim (see build.rs and
-# src/lib.rs). Their dependencies are the gateway's, at the gateway's
+# src/crypto.rs, src/provider.rs, src/kdf.rs and src/suite.rs are compiled
+# verbatim (see build.rs and src/lib.rs). Their dependencies are the
+# gateway's, at the gateway's
 # versions (Cargo.lock is a copy of the gateway's), with one substitution:
 # the name `aes_gcm` resolves to the model in aead-model/, which re-exports the
 # real aes-gcm API and replaces only the cipher.
@@ -19,10 +20,13 @@ aes-gcm = { package = "pqtg-aead-model", path = "aead-model" }
 anyhow = "1.0"
 base64 = "0.21"
 hmac = "0.12"
-paraxiom-pqc = "0.2"
+paraxiom-pqc = "0.3"
 rand = "0.8"
 sha3 = "0.10"
 zeroize = { version = "1.7", features = ["derive"] }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+# `verus_only`: src/crypto.rs carries specifications for Verus behind that
+# flag (src/session_spec.rs). It is never set here, so this crate compiles
+# the session code without them.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(verus_only)'] }

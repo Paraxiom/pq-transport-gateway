@@ -1,0 +1,78 @@
+// PQTG suites: the standard suite, ML-DSA-65 (src/suite.rs)
+// ---------------------------------------------------------------------------
+// Shape of formal/pqtg-handshake-clientauth.vp, with the suite rules of
+// docs/design/ALGORITHM-PROFILES-2026-11-09.md (sections 4.1 to 4.3) added:
+//   - every signature covers the signature algorithm's identifier and a
+//     domain (suite::signed_bytes: label ‖ algorithm id ‖ domain ‖ message);
+//   - the client's signed hello covers its offer of suites;
+//   - the server's signed transcript covers the offer, the chosen suite and
+//     the client's hello signature;
+//   - each side holds an authentic copy of the ONE key its policy names for
+//     the peer (guarded delivery), for the algorithm of the peer's profile.
+// The algorithm id, the domains, the offer and the choice are public
+// constants: the attacker knows them and tries to change them.
+//
+// Expected: both session keys confidential, server authenticated to client.
+// The hello authentication query reports the one-shot replay discussed in
+// formal/CLIENTAUTH-RESULTS-2026-09-12.md; the code refuses it with a time
+// stamp and a replay guard, which Verifpal cannot express.
+
+attacker[active]
+
+principal Server[
+    knows public alg_mldsa65
+    knows public dom_hello
+    knows public dom_transcript
+    knows public offer
+    knows public chosen
+    knows private qkd_key
+    knows private server_sk_std
+    server_pk_std = PUBKEY(server_sk_std)
+    generates server_random
+]
+
+principal Client[
+    knows public alg_mldsa65
+    knows public dom_hello
+    knows public dom_transcript
+    knows public offer
+    knows public chosen
+    knows private qkd_key
+    knows private client_sk_std
+    client_pk_std = PUBKEY(client_sk_std)
+    generates client_random
+    generates kem_sk
+    kem_ek = PUBKEY(kem_sk)
+    hello_sig = SIGN(client_sk_std, HASH(alg_mldsa65, dom_hello, HASH(client_random, kem_ek, offer)))
+]
+
+Server -> Client: [server_pk_std]
+Client -> Server: [client_pk_std]
+Client -> Server: client_random, kem_ek, hello_sig
+
+principal Server[
+    _ = SIGNVERIF(client_pk_std, HASH(alg_mldsa65, dom_hello, HASH(client_random, kem_ek, offer)), hello_sig)?
+    generates kem_r
+    kem_ss, kem_ct = KEM_ENCAP(kem_ek, kem_r)
+    transcript_s = HASH(HASH(client_random, server_random, kem_ek, server_pk_std, kem_ct), offer, chosen, hello_sig)
+    transcript_sig = SIGN(server_sk_std, HASH(alg_mldsa65, dom_transcript, transcript_s))
+    mixed_s = HASH(qkd_key, kem_ss)
+    session_key_s = HASH(mixed_s, transcript_s)
+]
+
+Server -> Client: server_random, kem_ct, transcript_sig
+
+principal Client[
+    kem_ss_c = KEM_DECAP(kem_sk, kem_ct)
+    transcript_c = HASH(HASH(client_random, server_random, kem_ek, server_pk_std, kem_ct), offer, chosen, hello_sig)
+    _ = SIGNVERIF(server_pk_std, HASH(alg_mldsa65, dom_transcript, transcript_c), transcript_sig)?
+    mixed_c = HASH(qkd_key, kem_ss_c)
+    session_key_c = HASH(mixed_c, transcript_c)
+]
+
+queries[
+    confidentiality? session_key_s
+    confidentiality? session_key_c
+    authentication? Server -> Client: transcript_sig
+    authentication? Client -> Server: hello_sig
+]

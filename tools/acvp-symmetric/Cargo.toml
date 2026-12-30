@@ -1,0 +1,15 @@
+[package]
+name = "acvp-symmetric"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Runs NIST ACVP cases for AES-256-GCM, SHA3-256 and HMAC-SHA3-256 through PQTG's provider."
+publish = false
+
+# Its own workspace, with its own lock file started from the gateway's, so the crates under test
+# are the versions the gateway locks (run.sh compares them). The gateway's manifest is unchanged.
+[workspace]
+
+[dependencies]
+pq-transport-gateway = { path = "../.." }
+serde_json = "1"

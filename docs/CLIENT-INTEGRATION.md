@@ -1,7 +1,7 @@
 # PQTG Client Integration
 
 This document describes what a PQTG client must implement to interoperate
-with the proxy. Aimed at integrators (KirQ engineers, third-party auditors,
+with the proxy. Aimed at integrators (third-party auditors,
 anyone porting PQTG into another stack).
 
 It also documents the **vk-pinning protocol** — how

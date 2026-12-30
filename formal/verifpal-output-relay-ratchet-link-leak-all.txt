@@ -1,0 +1,56 @@
+Verifpal 1.4.10 - https://verifpal.com
+ Verifpal * Verification initiated for 'pqtg-relay-ratchet-link-leak-all.vp' at 07:59:56 AM.
+     Info . Analyzing 2 parallel sessions per principal; per-session values and principals are suffixed #2.
+     Info . Attacker is configured as active.
+     Info . Running at phase 0.
+     Info . Running at phase 1.
+     FAIL x confidentiality? m0 (Analysis 291)
+     FAIL x confidentiality? m1 (Analysis 291)
+     FAIL x confidentiality? m2 (Analysis 291)
+
+--------------------------------------------------
+ Verifpal * Verification completed for 'pqtg-relay-ratchet-link-leak-all.vp' at 07:59:56 AM in 73ms.
+
+     FAIL x confidentiality? m0
+            Attack trace:
+            | 1. Attacker observes c0 on the wire.
+            | 2. Attacker observes ct on the wire.
+            | 3. Attacker is handed dk by a leaks declaration.
+            | 4. Attacker opens ct with dk, obtaining ss.
+            | 5. Attacker constructs k0.
+            | 6. Attacker opens c0 with k0, n0, obtaining m0.
+            > m0 (m0) is obtained by Attacker.
+     FAIL x confidentiality? m1
+            Attack trace:
+            | 1. Attacker observes c1 on the wire.
+            | 2. Attacker observes ct on the wire.
+            | 3. Attacker is handed dk by a leaks declaration.
+            | 4. Attacker opens ct with dk, obtaining ss.
+            | 5. Attacker constructs k0.
+            | 6. Attacker constructs k1.
+            | 7. Attacker opens c1 with k1, n1, obtaining m1.
+            > m1 (m1) is obtained by Attacker.
+     FAIL x confidentiality? m2
+            Attack trace:
+            | 1. Attacker observes c2 on the wire.
+            | 2. Attacker observes ct on the wire.
+            | 3. Attacker is handed dk by a leaks declaration.
+            | 4. Attacker opens ct with dk, obtaining ss.
+            | 5. Attacker constructs k0.
+            | 6. Attacker constructs k1.
+            | 7. Attacker observes commit on the wire.
+            | 8. Attacker opens commit with k1, n1c, obtaining ct2.
+            | 9. Attacker is handed dk2 by a leaks declaration.
+            | 10. Attacker opens ct2 with dk2, obtaining ss2.
+            | 11. Attacker is handed w2 by a leaks declaration.
+            | 12. Attacker constructs k2_c.
+            | 13. Attacker opens c2 with k2_c, n2, obtaining m2.
+            > m2 (m2) is obtained by Attacker.
+     PASS + authentication? Client -> Server: c0  [search exhausted at 2 sessions]
+     PASS + authentication? Client -> Server: c1  [search exhausted at 2 sessions]
+     PASS + authentication? Client -> Server: commit  [search exhausted at 2 sessions]
+     PASS + authentication? Client -> Server: c2  [search exhausted at 2 sessions]
+
+--------------------------------------------------
+     FAIL x 3 of 7 queries failed.
+ Verifpal * Thank you for using Verifpal.

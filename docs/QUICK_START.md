@@ -24,14 +24,9 @@ authorized_keys = "/etc/pqtg/authorized_keys"
 ## Run
 
 ```bash
-./target/release/pq-transport-gateway --config config.toml
+PQ_QKD_PROXY_CONFIG=config.toml ./target/release/pq-qkd-proxy
 ```
 
-## Test Connection
-
-From QSSH:
-```bash
-qssh --qkd --qkd-endpoint "https://qkd-machine:8443" user@host
-```
-
-That's it! PQTG now protects your QKD API with post-quantum cryptography.
+`example-config.toml` has every setting. To write a client, see
+`docs/CLIENT-INTEGRATION.md`; for wire `4.0` the program is its own client
+(`--fetch-keys`).

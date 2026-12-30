@@ -153,6 +153,8 @@ A second run on `decrypt_and_verify`, with `--test session_payload` added: 19 di
 
 ## 6. Kani harnesses: `kani/` (experimental, mostly no verdict)
 
+**Later run.** This section is the record of 2026-10-15. On 2026-11-12 the cause of the missing verdicts was found and the harnesses were changed and run again: see `KANI-SESSION-RESULTS-2026-11-12.md`.
+
 **What the harnesses are.**
 - **Code under check.** `src/crypto.rs` and `src/kdf.rs` are compiled verbatim (`kani/build.rs` reads `src/crypto.rs` at build time and inserts its text unchanged into a wrapping module; an earlier version of this line said build.rs asserts the copy is byte-identical, but that assertion was always true and has been removed).
 - **Cipher.** AES-256-GCM is replaced by an oracle model (`kani/aead-model/`). It records the key and nonce of each call and lets the harness choose success or failure, and nothing is encrypted.

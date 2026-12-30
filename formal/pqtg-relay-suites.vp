@@ -1,0 +1,106 @@
+// The relay handshake with the suite rules (2026-11-12)
+// ---------------------------------------------------------------------------
+// A model written before any code: the relay handshake as it would be with a
+// signature suite offered and chosen, the way wire 4.0 does it for the
+// gateway (docs/design/ALGORITHM-PROFILES-2026-11-09.md, sections 4.1 to
+// 4.3). It extends formal/pqtg-relay-handshake-version-r7.vp, the relay-7
+// handshake, with:
+//
+//   - `offer`: the suites the client offers, inside its hello and under its
+//     hello signature;
+//   - `chosen`: the suite the server chose, inside its hello and under the
+//     transcript signature;
+//   - every signature made over the algorithm id and a domain
+//     (suite::signed_bytes), with domains of the relay's own.
+//
+// The two versions stay as in the relay-7 model. The four values an attacker
+// on the path would try to change (both versions, the offer, the choice) are
+// held by their sender and leaked, so the attacker knows them and may
+// replace them; each has an authentication query. Each end acts on what it
+// receives only after its signature check (the ASSERT lines, unchecked uses
+// as in the relay-7 model).
+//
+// The relay carries no QKD key, and its key schedule is the relay's: each
+// direction key is a hash of a label, the ML-KEM secret and the transcript.
+// Left out, as in the shipped relay models: the SLH-DSA keys, the timestamp,
+// the ratchet and the records.
+//
+// Expected: the four keys stay secret; every authentication query holds
+// except the one on hello_sig, which reports the one-message replay that
+// the relay refuses with a signed time and a replay guard.
+
+attacker[active]
+
+principal Server[
+    knows public label_c2s, label_s2c
+    knows public alg_mldsa65
+    knows public dom_relay_hello
+    knows public dom_relay_transcript
+    knows private v_server
+    leaks v_server
+    knows private chosen
+    leaks chosen
+    knows private server_sk
+    server_pk = PUBKEY(server_sk)
+    generates server_random
+]
+
+principal Client[
+    knows public label_c2s, label_s2c
+    knows public alg_mldsa65
+    knows public dom_relay_hello
+    knows public dom_relay_transcript
+    knows private v_client
+    leaks v_client
+    knows private offer
+    leaks offer
+    knows private client_sk
+    client_pk = PUBKEY(client_sk)
+    generates client_random
+    generates kem_sk
+    kem_ek = PUBKEY(kem_sk)
+    hello_digest = HASH(v_client, client_random, kem_ek, offer)
+    hello_sig = SIGN(client_sk, HASH(alg_mldsa65, dom_relay_hello, hello_digest))
+]
+
+Server -> Client: [server_pk]
+Client -> Server: [client_pk]
+Client -> Server: v_client, client_random, kem_ek, offer, hello_sig
+
+principal Server[
+    hello_digest_s = HASH(v_client, client_random, kem_ek, offer)
+    _ = SIGNVERIF(client_pk, HASH(alg_mldsa65, dom_relay_hello, hello_digest_s), hello_sig)?
+    _ = ASSERT(v_client, v_server)
+    _ = ASSERT(offer, chosen)
+    generates kem_r
+    kem_ss, kem_ct = KEM_ENCAP(kem_ek, kem_r)
+    transcript_s = HASH(HASH(hello_digest_s, client_pk, hello_sig), HASH(v_server, server_random, server_pk, kem_ct, chosen))
+    transcript_sig = SIGN(server_sk, HASH(alg_mldsa65, dom_relay_transcript, transcript_s))
+    key_c2s_s = HASH(label_c2s, kem_ss, transcript_s)
+    key_s2c_s = HASH(label_s2c, kem_ss, transcript_s)
+]
+
+Server -> Client: v_server, server_random, kem_ct, chosen, transcript_sig
+
+principal Client[
+    transcript_c = HASH(HASH(hello_digest, client_pk, hello_sig), HASH(v_server, server_random, server_pk, kem_ct, chosen))
+    _ = SIGNVERIF(server_pk, HASH(alg_mldsa65, dom_relay_transcript, transcript_c), transcript_sig)?
+    _ = ASSERT(v_server, v_client)
+    _ = ASSERT(chosen, offer)
+    kem_ss_c = KEM_DECAP(kem_sk, kem_ct)
+    key_c2s_c = HASH(label_c2s, kem_ss_c, transcript_c)
+    key_s2c_c = HASH(label_s2c, kem_ss_c, transcript_c)
+]
+
+queries[
+    confidentiality? key_c2s_s
+    confidentiality? key_s2c_s
+    confidentiality? key_c2s_c
+    confidentiality? key_s2c_c
+    authentication? Server -> Client: transcript_sig
+    authentication? Client -> Server: hello_sig
+    authentication? Client -> Server: offer
+    authentication? Server -> Client: chosen
+    authentication? Client -> Server: v_client
+    authentication? Server -> Client: v_server
+]

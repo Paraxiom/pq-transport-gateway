@@ -1,0 +1,196 @@
+# Verus on the relay's record position: results of 2026-11-13
+
+**What this document is.** A record of what was run on 2026-11-13, in the
+evening, with Verus on the relay's record layer: what was changed in the
+relay to make it possible, what the tool checked, what it was told without
+checking, and what it does not cover. It follows
+`VERUS-SESSION-RESULTS-2026-11-13.md`, which has the set-up and the command.
+
+**In one sentence.** A direction of a relay session now keeps its epoch and
+its record counter, which together are the nonce, in a small type whose
+every function Verus checks; from their contracts, no two records sealed
+through a position carry the same nonce, across ratchets, whatever the rest
+of the relay does with those functions; that the relay has no other way to
+its cipher is held by a test that reads the source.
+
+## Why this shape
+
+The relay's functions that seal and open a record are long: they decide the
+control material, the offers, the ML-KEM work and the physical keys, under a
+lock shared by the two directions. They use much that Verus cannot read, and
+Verus is not asked to read them.
+
+What decides a nonce is small: two numbers and how they move. That part is
+taken out into `src/relay_position.rs`: a type, `Position`, with the epoch
+and the counter as private fields, and eight functions. Outside that file
+nothing can read or change the two numbers except through the functions,
+which is a rule of the language, checked by the compiler. So a statement
+proved from the eight contracts alone holds for every caller, the relay
+included, without Verus reading the relay.
+
+## What changed in the relay
+
+Commit c71eedf. No wire change; the relay's published vectors pass as they
+are.
+
+- `DirectionalCipher` holds one `Position` where it held `nonce_counter`
+  and `epoch`. It goes through four of the checked functions, once each:
+  `seal_next` where a record is sealed, `open_expected` where one is opened,
+  `record_opened` once an opened record is acted on, `enter_next_epoch` in a
+  ratchet.
+- The nonce is written byte by byte and no longer with `to_be_bytes`, for
+  the reason given in the session record. A unit test compares the two at
+  the edge of every byte and for every single bit of both numbers; an
+  existing relay test pins the first nonces on the wire (twelve zero bytes
+  for the opening COMMIT, then epoch 1 with the counter at zero).
+- In a ratchet, the position now moves before the next key is derived; it
+  moved after. Nothing between the two can fail (a keyed hash and the
+  making of a cipher key, which return or stop the process), so the key and
+  the position still change together.
+- The record counter no longer wraps at its last value: the step is
+  refused. That value is not reachable in practice: a sender closes an
+  epoch after 65,536 records, and no link carries 2^64 records.
+- The error texts are the same.
+
+## What Verus checked
+
+On commit c71eedf, clean tree. The tool's line: `verification results:: 24
+verified, 0 errors`: the 8 of the session record and 16 here. Once the
+dependencies are built, the whole run takes 3.2 s, of which 0.23 s in the
+solver.
+
+| Function | Checked for | What is checked |
+|---|---|---|
+| `Position::start` | | A new position is epoch 0, no record |
+| `Position::epoch`, `Position::counter` | every position | They give the two numbers |
+| `Position::nonce` | every position | The twelve bytes are `relay_nonce_of(epoch, counter)`: the epoch on four bytes, then the counter on eight, each with its most significant byte first |
+| `relay_nonce_of_is_injective` (a proof) | every two positions | If their nonces are equal, their epochs are equal and their counters are equal |
+| `Position::seal_next` | every position, key and body, whatever the cipher answers | A sealed record comes back only below the last counter value, with the nonce of the position, as the cipher's answer for this body under that nonce; the counter is then one more, in the same epoch. On a refusal the position has not moved |
+| `Position::open_expected` | every position, key, nonce and record, whatever the cipher answers | A nonce other than the position's is refused as out of sequence. A body comes back only for the position's nonce, as the cipher's answer for this record under it. The position does not move |
+| `Position::record_opened` | every position | The counter is one more, or, at its last value, the step is refused and nothing has moved |
+| `Position::enter_next_epoch` | every position | The epoch is one more and the counter zero, or, at the last epoch, the step is refused and nothing has moved |
+| `any_calls` (`src/relay_position_spec.rs`) | every list of calls to the four functions above, of any length, in any order, with any keys | See below |
+| `any_arrivals` (same file) | every list of records and ratchets arriving at a receiver that keeps the rule below | See below |
+| `Refused::clone` | | Generated by `derive`; listed by the tool because the type is marked |
+
+**Any calls, in any order (`any_calls`).** One position, anywhere. Any
+number of calls to seal, to open, to count an opened record and to ratchet,
+in any order, with any bodies, records and nonces, under any key at each
+call, the cipher answering what it likes. Then the position has not moved
+back, and no two records that were sealed carry the same nonce. That holds
+across epochs, and it does not depend on which key each record was sealed
+under.
+
+**A receiver that keeps the rule (`any_arrivals`).** The rule: after each
+record it accepted, the receiver says so once (`record_opened`), and it
+stops for good if that step is refused. Then no nonce is accepted twice: a
+record replayed is refused, in its own epoch and in any later one.
+
+## From the checked file to the relay
+
+Three things carry the statement over to the relay, and none of them is
+Verus:
+
+- **The language.** The two numbers are private fields; the type cannot be
+  copied; the function that makes a position by hand exists in test builds
+  only.
+- **`tests/relay_position_sources.rs`.** It pins every line of
+  `src/relay.rs`, outside its unit tests, that names the record cipher of a
+  direction (its field, its making, its change at a ratchet, and the two
+  checked functions it is lent to) and every line that names the position
+  (its field, its one making, what reads it, one call to each of the four
+  functions). A second way to the cipher, or a second position, fails that
+  test. It also holds that every function of `src/relay_position.rs` carries
+  a contract.
+- **Reading, for the receiver's rule.** That the relay says "opened" once
+  for each record it accepted is in code Verus does not read: one call, in
+  `finish_open_steps`, after the record's work is done. `any_arrivals` says
+  what follows from the rule, not that the relay keeps it.
+
+## What Verus was told and did not check
+
+- **The cipher.** As in the session record: it may answer anything, and its
+  answer is given a name (`src/assumed_spec.rs`, shared with the session
+  proofs since this commit).
+- **The standard library**, through the specifications Verus's own library
+  gives for what these functions and the two runs call: `checked_add` on
+  the two integer types, `Option::ok_or`, the `?` operator, the comparison
+  of two arrays, what the runs call on a `Vec` and on a `Result`.
+- **Verus, Z3 and the Rust compiler**, and that the attribute which carries
+  a contract does not change the body it is put on.
+
+The position has its own type for a refusal, so nothing here goes through
+`anyhow`.
+
+## The specifications catch planted changes
+
+On c71eedf. One change at a time in `src/relay_position.rs`, Verus run, the
+file put back. Each time the tool reported errors and verified fewer than
+24. With the file put back: `24 verified, 0 errors`.
+
+| Change planted | Where Verus stops |
+|---|---|
+| A seal does not move the counter | `seal_next`: its contract |
+| The counter moves before the cipher has answered | `seal_next`: its contract |
+| The nonce leaves the epoch out | `nonce`: its contract |
+| The nonce keeps only the low 32 bits of the counter | `nonce`: its contract |
+| A record is opened without its nonce being compared | `open_expected`: its contract |
+| The count of opened records wraps at its last value | `record_opened`: its contract |
+| A ratchet keeps the counter where it was | `enter_next_epoch`: its contract |
+| The epoch wraps at its last value | `enter_next_epoch`: its contract |
+| A ratchet puts the counter at zero and leaves the epoch | `enter_next_epoch`: its contract |
+| The contract of a seal no longer says which nonce the record carries | `any_calls`: the invariant on the records sealed |
+| The contract of an open no longer says anything about the nonce | `any_arrivals`: the invariant on the records accepted |
+| The contract of a ratchet no longer says where the position stands after it | `any_calls` and `any_arrivals`: the position could move back |
+
+The last three change a contract, not the code: they show that the two
+statements about runs rest on the contracts.
+
+## The other checks on the same commit
+
+- `cargo test`: 897 passed, 0 failed, 2 ignored (886 before; four unit
+  tests of the position, in the library and in the binary, and the three
+  tests of `tests/relay_position_sources.rs`). `cargo clippy --all-targets
+  -- -D warnings` and `cargo fmt --check` pass, with the feature and
+  without.
+- The five Kani harnesses on the gateway session code, rerun on this
+  commit: all five SUCCESSFUL. This commit changes two lines of
+  `src/crypto.rs`, both imports that only Verus compiles, so the harnesses
+  compile the same session code as before.
+- Not done: a run on the boards. They run a build of ed544a6, which does
+  not have this change.
+
+## Limits
+
+- **Counters and nonces, not cryptography.** Nothing here says a record is
+  confidential or authentic.
+- **Which key goes with which epoch is not covered.** The statement on
+  sealing does not need it: the epoch is in the nonce, so no nonce repeats
+  under any key. That both ends derive the same key for an epoch is looked
+  at in the symbolic models of the ratchet and in the tests.
+- **The receiver's rule is the relay's to keep** (see above). If the relay
+  accepted a record and did not count it, the next record with the same
+  nonce would be opened too. Its code counts it in one place, and stops the
+  direction on any error after a record is accepted.
+- **A refused seal leaves the position where it was.** The cipher could
+  then be asked again with the same nonce and another body. No record came
+  out of the refused call, and the relay stops a direction for good when a
+  seal fails.
+- **What the relay does around a record is not covered:** where a COMMIT
+  falls, how many records an epoch holds, the offers, the physical keys,
+  what is done with a sealed record once it exists.
+- **How many times the cipher is called inside `seal_next` is not in its
+  contract.** The body has one call.
+- **The library target**, as in the session record.
+- **A contract says what it says.** The proofs are about the text of the
+  eight contracts and of `src/relay_position_spec.rs`. Read them.
+- One machine, one version of the tool.
+
+## What Verus could take next
+
+- The two framing functions of the gateway session, once their length
+  arithmetic is written in a form Verus reads.
+- The hello replay guard (`src/replay.rs`), which has a Lean model and
+  property tests: Verus would check the Rust itself.
+- The relay's record parsing (`Body::parse`), which reads lengths from
+  bytes that arrive.

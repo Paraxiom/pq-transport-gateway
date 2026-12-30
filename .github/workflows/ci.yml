@@ -38,6 +38,11 @@ jobs:
       - name: Test
         run: cargo test --verbose
 
+      # The relay's timing tests measure the host's scheduling as well as the
+      # relay, so they are set aside from the run above and run here, alone.
+      - name: Relay timing tests, on their own
+        run: cargo test --verbose relay::tests::timing -- --ignored
+
   clippy:
     runs-on: ubuntu-latest
     permissions:

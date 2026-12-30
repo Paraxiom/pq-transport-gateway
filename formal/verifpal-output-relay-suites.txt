@@ -1,0 +1,39 @@
+ Verifpal * Verification initiated for 'pqtg-relay-suites.vp' at 06:38:48 AM.
+     Info . Analyzing 2 parallel sessions per principal; per-session values and principals are suffixed #2.
+     Info . Attacker is configured as active.
+     Info . Running at phase 0.
+     Info . authentication? Client -> Server: hello_sig reports a duplicate that Server cannot rule out on its own: it contributes nothing to hello_sig before accepting it, so any run of it takes the same message twice. Read it as a replay-protection question about this flight rather than as a forgery.
+     FAIL x authentication? Client -> Server: hello_sig (Analysis 7)
+
+--------------------------------------------------
+ Verifpal * Verification completed for 'pqtg-relay-suites.vp' at 06:38:51 AM in 2.88s.
+
+     PASS + confidentiality? key_c2s_s  [search exhausted at 2 sessions]
+     PASS + confidentiality? key_s2c_s  [search exhausted at 2 sessions]
+     PASS + confidentiality? key_c2s_c  [search exhausted at 2 sessions]
+     PASS + confidentiality? key_s2c_c  [search exhausted at 2 sessions]
+     PASS + authentication? Server -> Client: transcript_sig  [search exhausted at 2 sessions]
+     FAIL x authentication? Client -> Server: hello_sig  [duplicate acceptance: no recipient-generated context]
+            Attack trace:
+            | 1. Attacker observes client_random#2 on the wire.
+            | 2. Attacker replays client_random (Client to Server) from another session, where it is client_random#2.
+            | 3. Attacker observes kem_ek#2 on the wire, where it is PUBKEY(kem_sk#2).
+            | 4. Attacker replays kem_ek (Client to Server) from another session, where it is PUBKEY(kem_sk#2).
+            | 5. Attacker observes hello_sig#2 on the wire, where it is SIGN(client_sk, HASH(alg_mldsa65, dom_relay_hello, HASH(v_client, client_random#2, PUBKEY(kem_sk#2), offer))).
+            | 6. Attacker replays hello_sig (Client to Server) from another session, where it is SIGN(client_sk, HASH(alg_mldsa65, dom_relay_hello, HASH(v_client, client_random#2, PUBKEY(kem_sk#2), offer))).
+            | 7. Server's SIGNVERIF(client_pk, HASH(alg_mldsa65, dom_relay_hello, HASH(v_client, client_random#2, PUBKEY(kem_sk#2), offer)), SIGN(client_sk, HASH(alg_mldsa65, dom_relay_hello, HASH(v_client, client_random#2, PUBKEY(kem_sk#2), offer))))? passes — the attacker controls one of its inputs.
+            | 8. Attacker observes client_pk on the wire.
+            | 9. Attacker is handed v_client by a leaks declaration.
+            | 10. Attacker is handed offer by a leaks declaration.
+            | 11. Attacker constructs HASH(v_client, client_random#2, PUBKEY(kem_sk#2), offer).
+            | 12. Attacker constructs HASH(alg_mldsa65, dom_relay_hello, HASH(v_client, client_random#2, PUBKEY(kem_sk#2), offer)).
+            > hello_sig (SIGN(client_sk, HASH(alg_mldsa65, dom_relay_hello, HASH(v_client, client_random#2, PUBKEY(kem_sk#2), offer)))), which Client sent in another session and not in this one, is successfully used in SIGNVERIF(client_pk, HASH(alg_mldsa65, dom_relay_hello, hello_digest_s), hello_sig)? within Server's state: Client sent it once, Server accepts it twice, so agreement is not injective.
+     PASS + authentication? Client -> Server: offer  [search exhausted at 2 sessions]
+     PASS + authentication? Server -> Client: chosen  [search exhausted at 2 sessions]
+     PASS + authentication? Client -> Server: v_client  [search exhausted at 2 sessions]
+     PASS + authentication? Server -> Client: v_server  [search exhausted at 2 sessions]
+
+--------------------------------------------------
+     FAIL x 1 of 10 queries failed.
+ Verifpal * Thank you for using Verifpal.
+c0c0c0c0a0a1a0a0a0a0

@@ -167,7 +167,7 @@ theorem max_key_size_eq : max_key_size = 2 ^ 20 := by norm_num [max_key_size]
 theorem key_timeout_secs : key_timeout = 5 := rfl
 theorem default_key_request_size : default_key_size = 32 := rfl
 theorem default_port : listen_port = 8443 := rfl
-theorem api_key_header : String.length "X-API-Key" = 9 := by native_decide
+theorem api_key_header : String.length "X-API-Key" = 9 := by decide
 
 /-- Vendor API restricted to a valid TCP port range. -/
 theorem localhost_port_valid : listen_port > 0 ∧ listen_port < 65536 := by

@@ -1,0 +1,148 @@
+// PQTG wire 4.0: the whole handshake and the first frame each way
+// ---------------------------------------------------------------------------
+// A model of the handshake of docs/design/ALGORITHM-PROFILES-2026-11-09.md,
+// section 4.3, written before any wire code exists. It extends
+// formal/pqtg-suites.vp (the suite rules) to the full message flow:
+//
+//   ClientHelloV4   client_random, offer, kem_ek, hello_sig
+//                   (timestamp, target and the small fields are public
+//                   constants under the signature)
+//   ServerHelloV4   server_random, chosen, kem_ct, key_mode, server_params,
+//                   transcript_sig
+//                   (server_params stands for qkd_key_id, master_sae_id,
+//                   qkd_key_len and policy_serial)
+//
+//   - the client signs a hash of every hello field;
+//   - the server's transcript covers the hello digest, the hello signature
+//     and every server hello field;
+//   - every signature covers the algorithm id and a domain
+//     (suite::signed_bytes);
+//   - key schedule 0x0401: Z = kem_ss followed by the QKD key, salt = a hash
+//     of the transcript, one derivation gives the two direction keys;
+//   - session layer v4: AES-256-GCM per direction, no signature inside a
+//     message. One frame each way, at counter 0 of its direction (n0).
+//
+// The values an attacker on the path would try to change (the offer, the
+// chosen suite, the key mode, the server's parameters) are held by their
+// sender and leaked, so the attacker knows them and may replace them; each
+// has an authentication query. Each end acts on what it receives (the
+// ASSERT lines: the choice against the offer, the key mode against the
+// client's rule, the parameters against what the client saw before), so a
+// model that leaves one of them out of a signature shows it: the mutants
+// pqtg-v4-handshake-mutant-*.vp. The Hybrid mode is modelled: both ends hold
+// the QKD key.
+//
+// Expected: every confidentiality query holds, every authentication query
+// holds except the one on hello_sig, which reports the one-message replay
+// that the code refuses with a time stamp and a replay guard
+// (formal/CLIENTAUTH-RESULTS-2026-09-12.md, lean/PQTGProofs/ReplayGuard.lean).
+
+attacker[active]
+
+principal Server[
+    knows public alg_mldsa65
+    knows public dom_hello
+    knows public dom_transcript
+    knows public dom_salt
+    knows public version
+    knows public timestamp
+    knows public target
+    knows public hello_params
+    knows public n0
+    knows public ad
+    knows private chosen
+    leaks chosen
+    knows private key_mode
+    leaks key_mode
+    knows private server_params
+    leaks server_params
+    knows private qkd_key
+    knows private delivered
+    knows private server_sk
+    server_pk = PUBKEY(server_sk)
+    generates server_random
+]
+
+principal Client[
+    knows public alg_mldsa65
+    knows public dom_hello
+    knows public dom_transcript
+    knows public dom_salt
+    knows public version
+    knows public timestamp
+    knows public target
+    knows public hello_params
+    knows public n0
+    knows public ad
+    knows public mode_rule
+    knows public params_seen
+    knows private offer
+    leaks offer
+    knows private qkd_key
+    knows private request
+    knows private client_sk
+    client_pk = PUBKEY(client_sk)
+    generates client_random
+    generates kem_sk
+    kem_ek = PUBKEY(kem_sk)
+    hello_digest = HASH(HASH(version, client_random, timestamp, target, offer), HASH(kem_ek, client_pk, hello_params))
+    hello_sig = SIGN(client_sk, HASH(alg_mldsa65, dom_hello, hello_digest))
+]
+
+Server -> Client: [server_pk]
+Client -> Server: [client_pk]
+Client -> Server: client_random, offer, kem_ek, hello_sig
+
+principal Server[
+    hello_digest_s = HASH(HASH(version, client_random, timestamp, target, offer), HASH(kem_ek, client_pk, hello_params))
+    _ = SIGNVERIF(client_pk, HASH(alg_mldsa65, dom_hello, hello_digest_s), hello_sig)?
+    _ = ASSERT(offer, chosen)
+    generates kem_r
+    kem_ss, kem_ct = KEM_ENCAP(kem_ek, kem_r)
+    transcript_s = HASH(version, hello_digest_s, hello_sig, HASH(server_random, chosen, server_pk, kem_ct), HASH(key_mode, server_params))
+    transcript_sig = SIGN(server_sk, HASH(alg_mldsa65, dom_transcript, transcript_s))
+    k_c2s_s, k_s2c_s = HKDF(HASH(dom_salt, transcript_s), CONCAT(kem_ss, qkd_key), transcript_s)
+]
+
+Server -> Client: server_random, chosen, kem_ct, key_mode, server_params, transcript_sig
+
+principal Client[
+    transcript_c = HASH(version, hello_digest, hello_sig, HASH(server_random, chosen, server_pk, kem_ct), HASH(key_mode, server_params))
+    _ = SIGNVERIF(server_pk, HASH(alg_mldsa65, dom_transcript, transcript_c), transcript_sig)?
+    _ = ASSERT(chosen, offer)
+    _ = ASSERT(key_mode, mode_rule)
+    _ = ASSERT(server_params, params_seen)
+    kem_ss_c = KEM_DECAP(kem_sk, kem_ct)
+    k_c2s_c, k_s2c_c = HKDF(HASH(dom_salt, transcript_c), CONCAT(kem_ss_c, qkd_key), transcript_c)
+    req_frame = AEAD_ENC(k_c2s_c, n0, request, ad)
+]
+
+Client -> Server: req_frame
+
+principal Server[
+    request_s = AEAD_DEC(k_c2s_s, n0, req_frame, ad)?
+    resp_frame = AEAD_ENC(k_s2c_s, n0, delivered, ad)
+]
+
+Server -> Client: resp_frame
+
+principal Client[
+    delivered_c = AEAD_DEC(k_s2c_c, n0, resp_frame, ad)?
+]
+
+queries[
+    confidentiality? k_c2s_s
+    confidentiality? k_s2c_s
+    confidentiality? k_c2s_c
+    confidentiality? k_s2c_c
+    confidentiality? delivered
+    confidentiality? request
+    authentication? Server -> Client: transcript_sig
+    authentication? Client -> Server: hello_sig
+    authentication? Client -> Server: offer
+    authentication? Server -> Client: chosen
+    authentication? Server -> Client: key_mode
+    authentication? Server -> Client: server_params
+    authentication? Client -> Server: req_frame
+    authentication? Server -> Client: resp_frame
+]

@@ -1,0 +1,203 @@
+ Verifpal * Verification initiated for 'pqtg-v4-core-mutant-hello-unsigned-leak-qkd.vp' at 11:21:21 PM.
+     Info . Analyzing 2 parallel sessions per principal; per-session values and principals are suffixed #2.
+     Info . Attacker is configured as active.
+     Info . Running at phase 0.
+     FAIL x confidentiality? k_c2s_s (Analysis 6)
+     FAIL x confidentiality? k_s2c_s (Analysis 6)
+     FAIL x confidentiality? delivered (Analysis 6)
+     FAIL x confidentiality? k_c2s_c (Analysis 19)
+     FAIL x confidentiality? k_s2c_c (Analysis 19)
+     FAIL x authentication? Client -> Server: hello_sig (Analysis 42)
+     FAIL x authentication? Client -> Server: req_frame (Analysis 42)
+     FAIL x authentication? Server -> Client: resp_frame (Analysis 928)
+     Info . Search declined AEAD_ENC(HKDF(HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), PUBKEY(client_sk), hello_params)), SIGN(server_sk, HASH(alg_mldsa65, dom_transcript, HASH(version, HASH(HASH(version, client_random#2, timestamp, target, offer), HASH(PUBKEY(kem_sk#2), PUBKEY(client_sk), hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random#2, timestamp, target, offer), HASH(PUBKEY(kem_sk#2), PUBKEY(client_sk), hello_params)))), HASH(server_random#2, chosen, PUBKEY(server_sk), KEM_ENCAP(PUBKEY(kem_sk#2), kem_r#2)), HASH(key_mode, server_params)))), HASH(server_random, chosen, PUBKEY(server_sk), KEM_ENCAP(PUBKEY(kem_sk), kem_r)), HASH(key_mode, server_params))), CONCAT(KEM_ENCAP(PUBKEY(kem_sk), kem_r), qkd_key), HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), PUBKEY(client_sk), hello_params)), SIGN(server_sk, HASH(alg_mldsa65, dom_transcript, HASH(version, HASH(HASH(version, client_random#2, timestamp, target, offer), HASH(PUBKEY(kem_sk#2), PUBKEY(client_sk), hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random#2, timestamp, target, offer), HASH(PUBKEY(kem_sk#2), PUBKEY(client_sk), hello_params)))), HASH(server_random#2, chosen, PUBKEY(server_sk), KEM_ENCAP(PUBKEY(kem_sk#2), kem_r#2)), HASH(key_mode, server_params)))), HASH(server_random, chosen, PUBKEY(server_sk), KEM_ENCAP(PUBKEY(kem_sk), kem_r)), HASH(key_mode, server_params))), n0, nil, ad) at Server's req_frame: it nests deeper than the 10 levels this protocol itself computes. Attacks needing a term deeper than the protocol builds are out of reach.
+     Info . Search declined AEAD_ENC(HKDF(HASH(dom_salt, HASH(version, HASH(HASH(version, client_random#2, timestamp, target, offer), HASH(PUBKEY(kem_sk#2), PUBKEY(client_sk), hello_params)), SIGN(server_sk, HASH(alg_mldsa65, dom_transcript, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), PUBKEY(client_sk), hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), PUBKEY(client_sk), hello_params)))), HASH(server_random, chosen, PUBKEY(server_sk), KEM_ENCAP(PUBKEY(kem_sk), kem_r)), HASH(key_mode, server_params)))), HASH(server_random#2, chosen, PUBKEY(server_sk), KEM_ENCAP(PUBKEY(kem_sk#2), kem_r#2)), HASH(key_mode, server_params))), CONCAT(KEM_ENCAP(PUBKEY(kem_sk#2), kem_r#2), qkd_key), HASH(version, HASH(HASH(version, client_random#2, timestamp, target, offer), HASH(PUBKEY(kem_sk#2), PUBKEY(client_sk), hello_params)), SIGN(server_sk, HASH(alg_mldsa65, dom_transcript, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), PUBKEY(client_sk), hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), PUBKEY(client_sk), hello_params)))), HASH(server_random, chosen, PUBKEY(server_sk), KEM_ENCAP(PUBKEY(kem_sk), kem_r)), HASH(key_mode, server_params)))), HASH(server_random#2, chosen, PUBKEY(server_sk), KEM_ENCAP(PUBKEY(kem_sk#2), kem_r#2)), HASH(key_mode, server_params))), n0, nil, ad) at Server#2's req_frame#2: it nests deeper than the 10 levels this protocol itself computes. Attacks needing a term deeper than the protocol builds are out of reach.
+
+--------------------------------------------------
+ Verifpal * Verification completed for 'pqtg-v4-core-mutant-hello-unsigned-leak-qkd.vp' at 11:21:45 PM in 24.10s.
+
+     FAIL x confidentiality? k_c2s_s
+            Attack trace:
+            | 1. Attacker constructs PUBKEY(nil).
+            | 2. Attacker replaces kem_ek (sent by Client to Server) with PUBKEY(nil). (kem_ek was PUBKEY(kem_sk))
+            | 3. Attacker observes client_random on the wire.
+            | 4. Attacker constructs HASH(version, client_random, timestamp, target, offer).
+            | 5. Attacker observes client_pk on the wire.
+            | 6. Attacker constructs HASH(PUBKEY(nil), client_pk, hello_params).
+            | 7. Attacker constructs HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)).
+            | 8. Attacker observes SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))) on the wire.
+            | 9. Attacker observes server_random on the wire.
+            | 10. Attacker observes server_pk on the wire.
+            | 11. Attacker observes KEM_ENCAP(PUBKEY(nil), kem_r)|2 on the wire.
+            | 12. Attacker constructs HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2).
+            | 13. Attacker constructs HASH(key_mode, server_params).
+            | 14. Attacker constructs HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params)).
+            | 15. Attacker constructs HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params))).
+            | 16. Attacker opens KEM_ENCAP(PUBKEY(nil), kem_r)|2 with nil, obtaining KEM_ENCAP(PUBKEY(nil), kem_r)|1.
+            | 17. Attacker constructs CONCAT(KEM_ENCAP(PUBKEY(nil), kem_r)|1, qkd_key).
+            | 18. Attacker constructs HKDF(HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params))), CONCAT(KEM_ENCAP(PUBKEY(nil), kem_r)|1, qkd_key), HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params)))|1.
+            > k_c2s_s (HKDF(HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params))), CONCAT(KEM_ENCAP(PUBKEY(nil), kem_r)|1, qkd_key), HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params)))|1) is obtained by Attacker.
+     FAIL x confidentiality? k_s2c_s
+            Attack trace:
+            | 1. Attacker constructs PUBKEY(nil).
+            | 2. Attacker replaces kem_ek (sent by Client to Server) with PUBKEY(nil). (kem_ek was PUBKEY(kem_sk))
+            | 3. Attacker observes client_random on the wire.
+            | 4. Attacker constructs HASH(version, client_random, timestamp, target, offer).
+            | 5. Attacker observes client_pk on the wire.
+            | 6. Attacker constructs HASH(PUBKEY(nil), client_pk, hello_params).
+            | 7. Attacker constructs HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)).
+            | 8. Attacker observes SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))) on the wire.
+            | 9. Attacker observes server_random on the wire.
+            | 10. Attacker observes server_pk on the wire.
+            | 11. Attacker observes KEM_ENCAP(PUBKEY(nil), kem_r)|2 on the wire.
+            | 12. Attacker constructs HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2).
+            | 13. Attacker constructs HASH(key_mode, server_params).
+            | 14. Attacker constructs HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params)).
+            | 15. Attacker constructs HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params))).
+            | 16. Attacker opens KEM_ENCAP(PUBKEY(nil), kem_r)|2 with nil, obtaining KEM_ENCAP(PUBKEY(nil), kem_r)|1.
+            | 17. Attacker constructs CONCAT(KEM_ENCAP(PUBKEY(nil), kem_r)|1, qkd_key).
+            | 18. Attacker constructs HKDF(HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params))), CONCAT(KEM_ENCAP(PUBKEY(nil), kem_r)|1, qkd_key), HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params)))|2.
+            > k_s2c_s (HKDF(HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params))), CONCAT(KEM_ENCAP(PUBKEY(nil), kem_r)|1, qkd_key), HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params)))|2) is obtained by Attacker.
+     FAIL x confidentiality? k_c2s_c
+            Attack trace:
+            | 1. Attacker replaces req_frame (sent by Client to Server) with nil. (req_frame was AEAD_ENC(k_c2s_c, n0, request, ad))
+            | 2. Attacker observes client_random on the wire.
+            | 3. Attacker constructs HASH(version, client_random, timestamp, target, offer).
+            | 4. Attacker observes kem_ek on the wire.
+            | 5. Attacker observes client_pk on the wire.
+            | 6. Attacker constructs HASH(kem_ek, client_pk, hello_params).
+            | 7. Attacker constructs hello_digest.
+            | 8. Attacker observes hello_sig on the wire.
+            | 9. Attacker observes server_random on the wire.
+            | 10. Attacker observes server_pk on the wire.
+            | 11. Attacker observes kem_ct on the wire.
+            | 12. Attacker constructs HASH(server_random, chosen, server_pk, kem_ct).
+            | 13. Attacker constructs HASH(key_mode, server_params).
+            | 14. Attacker constructs transcript_s.
+            | 15. Attacker constructs HASH(dom_salt, transcript_s).
+            | 16. Attacker observes KEM_ENCAP(PUBKEY(nil), kem_r)|2 on the wire.
+            | 17. Attacker opens KEM_ENCAP(PUBKEY(nil), kem_r)|2 with nil, obtaining kem_r.
+            | 18. During Client's run (phase 0), attacker constructs kem_ss.
+            | 19. During Client's run (phase 0), attacker constructs CONCAT(kem_ss, qkd_key).
+            | 20. During Client's run (phase 0), attacker constructs k_c2s_s.
+            | Note: these are the substitutions the search recorded; no subset of them was confirmed to reproduce the violation on its own, so this trace is not a minimized witness.
+            > k_c2s_c (k_c2s_s) is obtained by Attacker.
+     FAIL x confidentiality? k_s2c_c
+            Attack trace:
+            | 1. Attacker replaces req_frame (sent by Client to Server) with nil. (req_frame was AEAD_ENC(k_c2s_c, n0, request, ad))
+            | 2. Attacker observes client_random on the wire.
+            | 3. Attacker constructs HASH(version, client_random, timestamp, target, offer).
+            | 4. Attacker observes kem_ek on the wire.
+            | 5. Attacker observes client_pk on the wire.
+            | 6. Attacker constructs HASH(kem_ek, client_pk, hello_params).
+            | 7. Attacker constructs hello_digest.
+            | 8. Attacker observes hello_sig on the wire.
+            | 9. Attacker observes server_random on the wire.
+            | 10. Attacker observes server_pk on the wire.
+            | 11. Attacker observes kem_ct on the wire.
+            | 12. Attacker constructs HASH(server_random, chosen, server_pk, kem_ct).
+            | 13. Attacker constructs HASH(key_mode, server_params).
+            | 14. Attacker constructs transcript_s.
+            | 15. Attacker constructs HASH(dom_salt, transcript_s).
+            | 16. Attacker observes KEM_ENCAP(PUBKEY(nil), kem_r)|2 on the wire.
+            | 17. Attacker opens KEM_ENCAP(PUBKEY(nil), kem_r)|2 with nil, obtaining kem_r.
+            | 18. During Client's run (phase 0), attacker constructs kem_ss.
+            | 19. During Client's run (phase 0), attacker constructs CONCAT(kem_ss, qkd_key).
+            | 20. During Client's run (phase 0), attacker constructs k_s2c_s.
+            | Note: these are the substitutions the search recorded; no subset of them was confirmed to reproduce the violation on its own, so this trace is not a minimized witness.
+            > k_s2c_c (k_s2c_s) is obtained by Attacker.
+     FAIL x confidentiality? delivered
+            Attack trace:
+            | 1. Attacker constructs PUBKEY(nil).
+            | 2. Attacker replaces kem_ek (sent by Client to Server) with PUBKEY(nil). (kem_ek was PUBKEY(kem_sk))
+            | 3. Attacker observes AEAD_ENC(HKDF(HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(kem_sk), kem_r)|2), HASH(key_mode, server_params))), CONCAT(KEM_ENCAP(PUBKEY(kem_sk), kem_r)|1, qkd_key), HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(kem_sk), kem_r)|2), HASH(key_mode, server_params)))|2, n0, delivered, ad) on the wire.
+            | 4. Attacker observes client_random on the wire.
+            | 5. Attacker constructs HASH(version, client_random, timestamp, target, offer).
+            | 6. Attacker observes PUBKEY(kem_sk) on the wire.
+            | 7. Attacker observes client_pk on the wire.
+            | 8. Attacker constructs HASH(PUBKEY(kem_sk), client_pk, hello_params).
+            | 9. Attacker constructs HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)).
+            | 10. Attacker observes SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))) on the wire.
+            | 11. Attacker observes server_random on the wire.
+            | 12. Attacker observes server_pk on the wire.
+            | 13. Attacker observes KEM_ENCAP(PUBKEY(kem_sk), kem_r)|2 on the wire.
+            | 14. Attacker constructs HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(kem_sk), kem_r)|2).
+            | 15. Attacker constructs HASH(key_mode, server_params).
+            | 16. Attacker constructs HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(kem_sk), kem_r)|2), HASH(key_mode, server_params)).
+            | 17. Attacker constructs HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(kem_sk), kem_r)|2), HASH(key_mode, server_params))).
+            | 18. Attacker observes KEM_ENCAP(PUBKEY(nil), kem_r)|2 on the wire.
+            | 19. Attacker opens KEM_ENCAP(PUBKEY(nil), kem_r)|2 with nil, obtaining kem_r.
+            | 20. During Client's run (phase 0), attacker constructs KEM_ENCAP(PUBKEY(kem_sk), kem_r)|1.
+            | 21. During Client's run (phase 0), attacker constructs CONCAT(KEM_ENCAP(PUBKEY(kem_sk), kem_r)|1, qkd_key).
+            | 22. During Client's run (phase 0), attacker constructs HKDF(HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(kem_sk), kem_r)|2), HASH(key_mode, server_params))), CONCAT(KEM_ENCAP(PUBKEY(kem_sk), kem_r)|1, qkd_key), HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(kem_sk), kem_r)|2), HASH(key_mode, server_params)))|2.
+            | 23. Attacker opens AEAD_ENC(HKDF(HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(kem_sk), kem_r)|2), HASH(key_mode, server_params))), CONCAT(KEM_ENCAP(PUBKEY(kem_sk), kem_r)|1, qkd_key), HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(kem_sk), kem_r)|2), HASH(key_mode, server_params)))|2, n0, delivered, ad) with HKDF(HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(kem_sk), kem_r)|2), HASH(key_mode, server_params))), CONCAT(KEM_ENCAP(PUBKEY(kem_sk), kem_r)|1, qkd_key), HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(kem_sk), kem_r)|2), HASH(key_mode, server_params)))|2, n0, obtaining delivered.
+            > delivered (delivered) is obtained by Attacker.
+     PASS + confidentiality? request  [search truncated: term depth]
+     PASS + authentication? Server -> Client: transcript_sig  [search truncated: term depth]
+     FAIL x authentication? Client -> Server: hello_sig
+            Attack trace:
+            | 1. Attacker constructs PUBKEY(nil).
+            | 2. Attacker replaces kem_ek, hello_sig (sent by Client to Server) with PUBKEY(nil), nil. (kem_ek was PUBKEY(kem_sk); hello_sig was SIGN(client_sk, HASH(alg_mldsa65, dom_hello, hello_digest)))
+            | 3. Attacker observes client_random on the wire.
+            | 4. Attacker constructs HASH(version, client_random, timestamp, target, offer).
+            | 5. Attacker observes client_pk on the wire.
+            | 6. Attacker constructs HASH(PUBKEY(nil), client_pk, hello_params).
+            | 7. Attacker constructs HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)).
+            | 8. Attacker observes server_random on the wire.
+            | 9. Attacker observes server_pk on the wire.
+            | 10. Attacker observes KEM_ENCAP(PUBKEY(nil), kem_r)|2 on the wire.
+            | 11. Attacker constructs HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2).
+            | 12. Attacker constructs HASH(key_mode, server_params).
+            | 13. Attacker constructs HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), nil, HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params)).
+            | 14. Attacker constructs HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), nil, HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params))).
+            | 15. Attacker opens KEM_ENCAP(PUBKEY(nil), kem_r)|2 with nil, obtaining KEM_ENCAP(PUBKEY(nil), kem_r)|1.
+            | 16. Attacker constructs CONCAT(KEM_ENCAP(PUBKEY(nil), kem_r)|1, qkd_key).
+            | 17. Attacker constructs HKDF(HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), nil, HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params))), CONCAT(KEM_ENCAP(PUBKEY(nil), kem_r)|1, qkd_key), HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), nil, HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params)))|1.
+            | 18. Attacker replaces req_frame (sent by Client to Server) with AEAD_ENC(HKDF(HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), nil, HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params))), CONCAT(KEM_ENCAP(PUBKEY(nil), kem_r)|1, qkd_key), HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), nil, HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params)))|1, n0, nil, ad). (req_frame was AEAD_ENC(k_c2s_c, n0, request, ad))
+            | 19. Server's AEAD_DEC(HKDF(HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), nil, HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params))), CONCAT(KEM_ENCAP(PUBKEY(nil), kem_r)|1, qkd_key), HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), nil, HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params)))|1, n0, AEAD_ENC(HKDF(HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), nil, HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params))), CONCAT(KEM_ENCAP(PUBKEY(nil), kem_r)|1, qkd_key), HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), nil, HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params)))|1, n0, nil, ad), ad)? passes — the attacker controls one of its inputs.
+            > hello_sig (nil), sent by Attacker and not by Client, is successfully used in HASH(version, hello_digest_s, hello_sig, HASH(server_random, chosen, server_pk, kem_ct), HASH(key_mode, server_params)) within Server's state.
+     FAIL x authentication? Client -> Server: req_frame
+            Attack trace:
+            | 1. Attacker constructs PUBKEY(nil).
+            | 2. Attacker replaces kem_ek (sent by Client to Server) with PUBKEY(nil). (kem_ek was PUBKEY(kem_sk))
+            | 3. Attacker observes client_random on the wire.
+            | 4. Attacker constructs HASH(version, client_random, timestamp, target, offer).
+            | 5. Attacker observes client_pk on the wire.
+            | 6. Attacker constructs HASH(PUBKEY(nil), client_pk, hello_params).
+            | 7. Attacker constructs HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)).
+            | 8. Attacker observes SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))) on the wire.
+            | 9. Attacker observes server_random on the wire.
+            | 10. Attacker observes server_pk on the wire.
+            | 11. Attacker observes KEM_ENCAP(PUBKEY(nil), kem_r)|2 on the wire.
+            | 12. Attacker constructs HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2).
+            | 13. Attacker constructs HASH(key_mode, server_params).
+            | 14. Attacker constructs HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params)).
+            | 15. Attacker constructs HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params))).
+            | 16. Attacker opens KEM_ENCAP(PUBKEY(nil), kem_r)|2 with nil, obtaining KEM_ENCAP(PUBKEY(nil), kem_r)|1.
+            | 17. Attacker constructs CONCAT(KEM_ENCAP(PUBKEY(nil), kem_r)|1, qkd_key).
+            | 18. Attacker constructs HKDF(HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params))), CONCAT(KEM_ENCAP(PUBKEY(nil), kem_r)|1, qkd_key), HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params)))|1.
+            | 19. Attacker replaces req_frame (sent by Client to Server) with AEAD_ENC(HKDF(HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params))), CONCAT(KEM_ENCAP(PUBKEY(nil), kem_r)|1, qkd_key), HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params)))|1, n0, nil, ad). (req_frame was AEAD_ENC(k_c2s_c, n0, request, ad))
+            | 20. Server's AEAD_DEC(HKDF(HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params))), CONCAT(KEM_ENCAP(PUBKEY(nil), kem_r)|1, qkd_key), HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params)))|1, n0, AEAD_ENC(HKDF(HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params))), CONCAT(KEM_ENCAP(PUBKEY(nil), kem_r)|1, qkd_key), HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params)))|1, n0, nil, ad), ad)? passes — the attacker controls one of its inputs.
+            | 21. Attacker observes req_frame on the wire.
+            > req_frame (AEAD_ENC(HKDF(HASH(dom_salt, HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params))), CONCAT(KEM_ENCAP(PUBKEY(nil), kem_r)|1, qkd_key), HASH(version, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(nil), client_pk, hello_params)), SIGN(client_sk, HASH(alg_mldsa65, dom_hello, HASH(HASH(version, client_random, timestamp, target, offer), HASH(PUBKEY(kem_sk), client_pk, hello_params)))), HASH(server_random, chosen, server_pk, KEM_ENCAP(PUBKEY(nil), kem_r)|2), HASH(key_mode, server_params)))|1, n0, nil, ad)), sent by Attacker and not by Client, is successfully used in AEAD_DEC(k_c2s_s, n0, req_frame, ad)? within Server's state.
+     FAIL x authentication? Server -> Client: resp_frame
+            Attack trace:
+            | 1. Attacker replaces resp_frame (sent by Server to Client) with AEAD_ENC(k_s2c_s, n0, nil, ad). (resp_frame was AEAD_ENC(k_s2c_s, n0, delivered, ad))
+            | 2. Client's AEAD_DEC(k_s2c_c, n0, AEAD_ENC(k_s2c_s, n0, nil, ad), ad)? passes — the attacker controls one of its inputs.
+            | 3. Attacker observes client_random on the wire.
+            | 4. During Server's run (phase 0), attacker constructs HASH(version, client_random, timestamp, target, offer).
+            | 5. Attacker observes kem_ek on the wire.
+            | 6. Attacker observes client_pk on the wire.
+            | 7. During Server's run (phase 0), attacker constructs HASH(kem_ek, client_pk, hello_params).
+            | 8. During Server's run (phase 0), attacker constructs hello_digest.
+            | 9. Attacker observes hello_sig on the wire.
+            | 10. Attacker observes server_random#2 on the wire.
+            | 11. Attacker observes server_pk on the wire.
+            | 12. During Server's run (phase 0), attacker constructs HASH(key_mode, server_params).
+            | Note: this trace reproduces the violation, but at least one substitution in it could not be derived from what the attacker holds before making it, so the steps are not a causally ordered execution.
+            > resp_frame (AEAD_ENC(k_s2c_s, n0, nil, ad)), sent by Attacker and not by Server, is successfully used in AEAD_DEC(k_s2c_c, n0, resp_frame, ad)? within Client's state.
+
+--------------------------------------------------
+     FAIL x 8 of 10 queries failed.
+ Verifpal * Thank you for using Verifpal.
+c1c1c1c1c1c0a0a1a1a1

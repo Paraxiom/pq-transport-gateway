@@ -1,7 +1,7 @@
 # PQTG Wire Protocol v3 — QKD key-id distribution (design sketch)
 
 Status: **IMPLEMENTED** (2026-08-18, branch feat/protocol-v3-keyid; checked internally against the eprint 2025/1671 model — see audit-vs-eprint-2025-1671.md). Originally authored from the
-KirQ Site-101 deployment, 2026-06-03.
+a field deployment, 2026-06-03.
 Supersedes the QKD-mixing portion of `docs/CLIENT-INTEGRATION.md` (v2).
 
 ---
@@ -161,7 +161,7 @@ a Hybrid key, and the transcript step binds the key to the negotiated mode,
 `key_ID`, master SAE-ID and QKD key length. Wire `3.0` used flat labels
 (`pqtg-transcript-v3`, `pqtg-session-v3`) and the v2 `mix_keys` combiner; it
 is not kept. The v2 schedule (`src/crypto.rs::mix_keys`, `derive_session_key`)
-is unchanged, the KirQ Phase 1 client speaks it. Known-answer vectors:
+is unchanged, existing clients speak it. Known-answer vectors:
 `tests/vectors/handshake-v3.json`, checked by `tests/kdf_kat.rs`.
 
 Since wire `3.2` (2026-10-14) `session_key` is not an AES key. Both ends
@@ -274,8 +274,7 @@ QKD chain step (§4).
   `proxy.hello_max_skew_secs` (default 120 s) of the server clock, so a
   recording is worthless after the window; (2) inside the window a bounded
   replay guard (`src/replay.rs`, `proxy.hello_replay_cache_entries`, default
-  131072, window = 2 × skew + 2 s; until 2026-11-12 it was 2 × skew, one
-  second short, see the changelog) refuses a `client_random` it has already
+  131072, window = 2 × skew) refuses a `client_random` it has already
   admitted. Only signature-valid, in-window hellos are inserted, so the cache
   cannot be filled without an authorized private key; when full it fails
   closed. Residual: a clock skew larger than the window between an honest
@@ -326,7 +325,7 @@ QKD chain step (§4).
 | Client dec_keys | `src/qkd_client.rs::get_keys_by_id` | **already implemented** (currently `#[allow(dead_code)]`) — reuse verbatim |
 | Transcript/KDF labels | `src/crypto.rs::transcript_hash`, `derive_session_key` | v3 labels + extra inputs (new fn variants to keep v2 intact) |
 | Per-client slave id | `src/config.rs` | `default_slave_sae_id` becomes a fallback; real value from ClientHello |
-| Reference client | `examples/kirq_handshake_client.rs` | add `dec_keys` retrieval + AES-GCM session loop |
+| Reference client | reference client (not in this repository) | add `dec_keys` retrieval + AES-GCM session loop |
 | Conformance | `tests/etsi014_emulator.rs` + `test/check-10-v3-hybrid` | add a 10th check: enc/dec round-trip yields equal `mix_keys` inputs |
 
 ---

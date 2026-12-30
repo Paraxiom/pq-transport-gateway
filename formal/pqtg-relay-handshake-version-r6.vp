@@ -1,0 +1,73 @@
+// relay-6's coverage of the two versions: the control for
+// pqtg-relay-handshake-version-r7.vp (2026-11-05). The same file with
+// relay-6's signed hashes: the hello digest leaves out the client's version,
+// and both transcripts leave out both versions and the client's signature,
+// as relay-6's six-part transcript did. Expected: an attack on each version
+// query, the relay-6 statement that an on-path attacker can rewrite either
+// version and the two ends still finish a handshake. If this model showed
+// no attack on a version query, the queries of the relay-7 model would be
+// wrong, and its result on them would mean nothing.
+//
+// Versions are held by their senders ("knows private") and leaked at once,
+// so the attacker holds both from the start, as in the relay-7 model; see
+// its header. Results: formal/README.md, "Relay handshake".
+
+attacker[active]
+
+principal Server[
+    knows public label_c2s, label_s2c
+    knows private v_server
+    leaks v_server
+    knows private server_sk
+    server_pk = PUBKEY(server_sk)
+    generates server_random
+]
+
+principal Client[
+    knows public label_c2s, label_s2c
+    knows private v_client
+    leaks v_client
+    knows private client_sk
+    client_pk = PUBKEY(client_sk)
+    generates client_random
+    generates kem_sk
+    kem_ek = PUBKEY(kem_sk)
+    hello_sig = SIGN(client_sk, HASH(client_random, kem_ek))
+]
+
+Server -> Client: [server_pk]
+Client -> Server: [client_pk]
+Client -> Server: v_client, client_random, kem_ek, hello_sig
+
+principal Server[
+    _ = SIGNVERIF(client_pk, HASH(client_random, kem_ek), hello_sig)?
+    _ = ASSERT(v_client, v_server)
+    generates kem_r
+    kem_ss, kem_ct = KEM_ENCAP(kem_ek, kem_r)
+    transcript_s = HASH(HASH(client_random, kem_ek, client_pk), HASH(server_random, server_pk, kem_ct))
+    transcript_sig = SIGN(server_sk, transcript_s)
+    key_c2s_s = HASH(label_c2s, kem_ss, transcript_s)
+    key_s2c_s = HASH(label_s2c, kem_ss, transcript_s)
+]
+
+Server -> Client: v_server, server_random, kem_ct, transcript_sig
+
+principal Client[
+    transcript_c = HASH(HASH(client_random, kem_ek, client_pk), HASH(server_random, server_pk, kem_ct))
+    _ = SIGNVERIF(server_pk, transcript_c, transcript_sig)?
+    _ = ASSERT(v_server, v_client)
+    kem_ss_c = KEM_DECAP(kem_sk, kem_ct)
+    key_c2s_c = HASH(label_c2s, kem_ss_c, transcript_c)
+    key_s2c_c = HASH(label_s2c, kem_ss_c, transcript_c)
+]
+
+queries[
+    authentication? Client -> Server: v_client
+    authentication? Server -> Client: v_server
+    confidentiality? key_c2s_s
+    confidentiality? key_c2s_c
+    confidentiality? key_s2c_s
+    confidentiality? key_s2c_c
+    authentication? Server -> Client: transcript_sig
+    authentication? Client -> Server: hello_sig
+]

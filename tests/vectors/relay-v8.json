@@ -1,0 +1,19 @@
+{
+  "_about": "Generated independently (Python hashlib SHA3-256 + hmac) from docs/KEY-SCHEDULE.md. Byte-pattern inputs are NOT valid keys, only hashed. Rust: tests/kdf_kat.rs.",
+  "inputs": {
+    "install_id": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+    "wire4_key_c2s": "2e90bf182d6568f5fd326d359d7c43a08ecc750ab11b1bbcd587cd5b250d0a75",
+    "wire4_key_s2c": "4b80c2151e3d5bd41c1c8b5dee353df64c2710363f62b72ba35e5671aff9bfbe",
+    "transcript": "1a649ab64dd0b8cee8d49dcfc7bf6920d40ee3508d44cebddb2b30cf25b8be46"
+  },
+  "expected": {
+    "tunnel_target": "459859da2622c36c15e1ceb0091e850379fc8fbae00d83220595eeef1d42db16",
+    "key_c2s": "c88c3394aa8c77dfd450b9badb6e504ce4d134c722c12a5c60882c7109328933",
+    "key_s2c": "5378535d6cd7f6787de2283b0fcb5a7205474e3f56458371bac42ce2edc833d6"
+  },
+  "rules": {
+    "tunnel_target": "SHA3(D[relay/v8/target]||len||install_id): what the hello of wire 4.0 names as its target when it opens a tunnel; for key delivery the target is install_id itself",
+    "first_keys": "k_dir = HMAC(K_dir, D[relay/v8/key/dir]||len||transcript), K_dir the handshake's key of that direction (key derivation 0x0401 of wire 4.0) and transcript the transcript of wire 4.0",
+    "after": "the record layer and its ratchet are relay-7's, unchanged (relay-v7.json)"
+  }
+}

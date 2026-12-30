@@ -1,0 +1,482 @@
+{
+  "_about": "Generated independently (Python hashlib SHA3-256) from RFC 9162 section 2.1. The leaves are byte patterns, pattern(len, a, b)[i] = (i*a + b) mod 256. Rust: tests/statuslog_tree_kat.rs.",
+  "rules": {
+    "hash": "SHA3-256; leaf = HASH(0x00 || entry), node = HASH(0x01 || left || right), empty tree = HASH(); split at the largest power of two below n (RFC 9162 2.1.1)",
+    "inclusion": "PATH(m, D[n]) of RFC 9162 2.1.3.1",
+    "consistency": "PROOF(m, D[n]) = SUBPROOF(m, D[n], true) of RFC 9162 2.1.4.1"
+  },
+  "leaves": [
+    "",
+    "0c",
+    "2a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc",
+    "2b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd04",
+    "2c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c",
+    "4b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd04",
+    "8a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc"
+  ],
+  "leaf_hashes": [
+    "5d53469f20fef4f8eab52b88044ede69c77a6a68a60728609fc4a65ff531e7d0",
+    "44b050d3447868ebdbfa9dfbc2c4c0c20200636b053c8b6c251962fe1d5a0825",
+    "da0ac1675503c19ef6debf5570c055d396f9100cc6d84654893b2ade718126e2",
+    "84a58beb2e24c8e77233f461a1f23fe2514bf146c524ff66dc68617c586fd237",
+    "8eb8c4adf51d04d735a3e2aab2d9ff52e7c454823d17977c9f7b1e52fa6f924c",
+    "065a1c376ef6f0e13623e2942803f680d9207bfda46e6600acd7d4b3d0fa55ab",
+    "f297cfc805337e391be5a5e7b3ccffd0e1538e286014784becbb36d8b5cf452d"
+  ],
+  "roots": [
+    "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a",
+    "5d53469f20fef4f8eab52b88044ede69c77a6a68a60728609fc4a65ff531e7d0",
+    "1629ce363970f0da09d5536cdafac17ad37b4e03c75d29a18a06f1ca8505e4c0",
+    "ae4d820e1db37b25508f923883eb7543dab254189f224ed26f54e7ae71127c20",
+    "74cfb164c10c6c0743b9c581482bc1a3820661074f3fd520b85eed87662359c0",
+    "18ea0eb6d468ad2fe5a66e4cca4b770895c5be1bc74ec598532d76c52b91d757",
+    "b2bebf779266be1e9a11fe08385d75e281d16399269fc06dc141f7bc994cdf47",
+    "ef288e70b82828bd3fc1bea8026af970a422caca44f0cee8ae15aac6ea7c5e3d"
+  ],
+  "inclusion": [
+    {
+      "index": 0,
+      "size": 1,
+      "path": []
+    },
+    {
+      "index": 0,
+      "size": 2,
+      "path": [
+        "44b050d3447868ebdbfa9dfbc2c4c0c20200636b053c8b6c251962fe1d5a0825"
+      ]
+    },
+    {
+      "index": 1,
+      "size": 2,
+      "path": [
+        "5d53469f20fef4f8eab52b88044ede69c77a6a68a60728609fc4a65ff531e7d0"
+      ]
+    },
+    {
+      "index": 0,
+      "size": 3,
+      "path": [
+        "44b050d3447868ebdbfa9dfbc2c4c0c20200636b053c8b6c251962fe1d5a0825",
+        "da0ac1675503c19ef6debf5570c055d396f9100cc6d84654893b2ade718126e2"
+      ]
+    },
+    {
+      "index": 1,
+      "size": 3,
+      "path": [
+        "5d53469f20fef4f8eab52b88044ede69c77a6a68a60728609fc4a65ff531e7d0",
+        "da0ac1675503c19ef6debf5570c055d396f9100cc6d84654893b2ade718126e2"
+      ]
+    },
+    {
+      "index": 2,
+      "size": 3,
+      "path": [
+        "1629ce363970f0da09d5536cdafac17ad37b4e03c75d29a18a06f1ca8505e4c0"
+      ]
+    },
+    {
+      "index": 0,
+      "size": 4,
+      "path": [
+        "44b050d3447868ebdbfa9dfbc2c4c0c20200636b053c8b6c251962fe1d5a0825",
+        "8707db50d7b6bd6671221a2d27ee7b12d8e6765501314926c09702b4b95cbfe3"
+      ]
+    },
+    {
+      "index": 1,
+      "size": 4,
+      "path": [
+        "5d53469f20fef4f8eab52b88044ede69c77a6a68a60728609fc4a65ff531e7d0",
+        "8707db50d7b6bd6671221a2d27ee7b12d8e6765501314926c09702b4b95cbfe3"
+      ]
+    },
+    {
+      "index": 2,
+      "size": 4,
+      "path": [
+        "84a58beb2e24c8e77233f461a1f23fe2514bf146c524ff66dc68617c586fd237",
+        "1629ce363970f0da09d5536cdafac17ad37b4e03c75d29a18a06f1ca8505e4c0"
+      ]
+    },
+    {
+      "index": 3,
+      "size": 4,
+      "path": [
+        "da0ac1675503c19ef6debf5570c055d396f9100cc6d84654893b2ade718126e2",
+        "1629ce363970f0da09d5536cdafac17ad37b4e03c75d29a18a06f1ca8505e4c0"
+      ]
+    },
+    {
+      "index": 0,
+      "size": 5,
+      "path": [
+        "44b050d3447868ebdbfa9dfbc2c4c0c20200636b053c8b6c251962fe1d5a0825",
+        "8707db50d7b6bd6671221a2d27ee7b12d8e6765501314926c09702b4b95cbfe3",
+        "8eb8c4adf51d04d735a3e2aab2d9ff52e7c454823d17977c9f7b1e52fa6f924c"
+      ]
+    },
+    {
+      "index": 1,
+      "size": 5,
+      "path": [
+        "5d53469f20fef4f8eab52b88044ede69c77a6a68a60728609fc4a65ff531e7d0",
+        "8707db50d7b6bd6671221a2d27ee7b12d8e6765501314926c09702b4b95cbfe3",
+        "8eb8c4adf51d04d735a3e2aab2d9ff52e7c454823d17977c9f7b1e52fa6f924c"
+      ]
+    },
+    {
+      "index": 2,
+      "size": 5,
+      "path": [
+        "84a58beb2e24c8e77233f461a1f23fe2514bf146c524ff66dc68617c586fd237",
+        "1629ce363970f0da09d5536cdafac17ad37b4e03c75d29a18a06f1ca8505e4c0",
+        "8eb8c4adf51d04d735a3e2aab2d9ff52e7c454823d17977c9f7b1e52fa6f924c"
+      ]
+    },
+    {
+      "index": 3,
+      "size": 5,
+      "path": [
+        "da0ac1675503c19ef6debf5570c055d396f9100cc6d84654893b2ade718126e2",
+        "1629ce363970f0da09d5536cdafac17ad37b4e03c75d29a18a06f1ca8505e4c0",
+        "8eb8c4adf51d04d735a3e2aab2d9ff52e7c454823d17977c9f7b1e52fa6f924c"
+      ]
+    },
+    {
+      "index": 4,
+      "size": 5,
+      "path": [
+        "74cfb164c10c6c0743b9c581482bc1a3820661074f3fd520b85eed87662359c0"
+      ]
+    },
+    {
+      "index": 0,
+      "size": 6,
+      "path": [
+        "44b050d3447868ebdbfa9dfbc2c4c0c20200636b053c8b6c251962fe1d5a0825",
+        "8707db50d7b6bd6671221a2d27ee7b12d8e6765501314926c09702b4b95cbfe3",
+        "c9ac828cd77df4403bfdfc48a67c7cec16bfacf3936b85544e38c250676a320e"
+      ]
+    },
+    {
+      "index": 1,
+      "size": 6,
+      "path": [
+        "5d53469f20fef4f8eab52b88044ede69c77a6a68a60728609fc4a65ff531e7d0",
+        "8707db50d7b6bd6671221a2d27ee7b12d8e6765501314926c09702b4b95cbfe3",
+        "c9ac828cd77df4403bfdfc48a67c7cec16bfacf3936b85544e38c250676a320e"
+      ]
+    },
+    {
+      "index": 2,
+      "size": 6,
+      "path": [
+        "84a58beb2e24c8e77233f461a1f23fe2514bf146c524ff66dc68617c586fd237",
+        "1629ce363970f0da09d5536cdafac17ad37b4e03c75d29a18a06f1ca8505e4c0",
+        "c9ac828cd77df4403bfdfc48a67c7cec16bfacf3936b85544e38c250676a320e"
+      ]
+    },
+    {
+      "index": 3,
+      "size": 6,
+      "path": [
+        "da0ac1675503c19ef6debf5570c055d396f9100cc6d84654893b2ade718126e2",
+        "1629ce363970f0da09d5536cdafac17ad37b4e03c75d29a18a06f1ca8505e4c0",
+        "c9ac828cd77df4403bfdfc48a67c7cec16bfacf3936b85544e38c250676a320e"
+      ]
+    },
+    {
+      "index": 4,
+      "size": 6,
+      "path": [
+        "065a1c376ef6f0e13623e2942803f680d9207bfda46e6600acd7d4b3d0fa55ab",
+        "74cfb164c10c6c0743b9c581482bc1a3820661074f3fd520b85eed87662359c0"
+      ]
+    },
+    {
+      "index": 5,
+      "size": 6,
+      "path": [
+        "8eb8c4adf51d04d735a3e2aab2d9ff52e7c454823d17977c9f7b1e52fa6f924c",
+        "74cfb164c10c6c0743b9c581482bc1a3820661074f3fd520b85eed87662359c0"
+      ]
+    },
+    {
+      "index": 0,
+      "size": 7,
+      "path": [
+        "44b050d3447868ebdbfa9dfbc2c4c0c20200636b053c8b6c251962fe1d5a0825",
+        "8707db50d7b6bd6671221a2d27ee7b12d8e6765501314926c09702b4b95cbfe3",
+        "6dfe5b4bc8d0c547dbe0929f2dceee124b1d29affebe153b7fbd734504c441d0"
+      ]
+    },
+    {
+      "index": 1,
+      "size": 7,
+      "path": [
+        "5d53469f20fef4f8eab52b88044ede69c77a6a68a60728609fc4a65ff531e7d0",
+        "8707db50d7b6bd6671221a2d27ee7b12d8e6765501314926c09702b4b95cbfe3",
+        "6dfe5b4bc8d0c547dbe0929f2dceee124b1d29affebe153b7fbd734504c441d0"
+      ]
+    },
+    {
+      "index": 2,
+      "size": 7,
+      "path": [
+        "84a58beb2e24c8e77233f461a1f23fe2514bf146c524ff66dc68617c586fd237",
+        "1629ce363970f0da09d5536cdafac17ad37b4e03c75d29a18a06f1ca8505e4c0",
+        "6dfe5b4bc8d0c547dbe0929f2dceee124b1d29affebe153b7fbd734504c441d0"
+      ]
+    },
+    {
+      "index": 3,
+      "size": 7,
+      "path": [
+        "da0ac1675503c19ef6debf5570c055d396f9100cc6d84654893b2ade718126e2",
+        "1629ce363970f0da09d5536cdafac17ad37b4e03c75d29a18a06f1ca8505e4c0",
+        "6dfe5b4bc8d0c547dbe0929f2dceee124b1d29affebe153b7fbd734504c441d0"
+      ]
+    },
+    {
+      "index": 4,
+      "size": 7,
+      "path": [
+        "065a1c376ef6f0e13623e2942803f680d9207bfda46e6600acd7d4b3d0fa55ab",
+        "f297cfc805337e391be5a5e7b3ccffd0e1538e286014784becbb36d8b5cf452d",
+        "74cfb164c10c6c0743b9c581482bc1a3820661074f3fd520b85eed87662359c0"
+      ]
+    },
+    {
+      "index": 5,
+      "size": 7,
+      "path": [
+        "8eb8c4adf51d04d735a3e2aab2d9ff52e7c454823d17977c9f7b1e52fa6f924c",
+        "f297cfc805337e391be5a5e7b3ccffd0e1538e286014784becbb36d8b5cf452d",
+        "74cfb164c10c6c0743b9c581482bc1a3820661074f3fd520b85eed87662359c0"
+      ]
+    },
+    {
+      "index": 6,
+      "size": 7,
+      "path": [
+        "c9ac828cd77df4403bfdfc48a67c7cec16bfacf3936b85544e38c250676a320e",
+        "74cfb164c10c6c0743b9c581482bc1a3820661074f3fd520b85eed87662359c0"
+      ]
+    }
+  ],
+  "consistency": [
+    {
+      "old": 1,
+      "new": 1,
+      "proof": []
+    },
+    {
+      "old": 1,
+      "new": 2,
+      "proof": [
+        "44b050d3447868ebdbfa9dfbc2c4c0c20200636b053c8b6c251962fe1d5a0825"
+      ]
+    },
+    {
+      "old": 2,
+      "new": 2,
+      "proof": []
+    },
+    {
+      "old": 1,
+      "new": 3,
+      "proof": [
+        "44b050d3447868ebdbfa9dfbc2c4c0c20200636b053c8b6c251962fe1d5a0825",
+        "da0ac1675503c19ef6debf5570c055d396f9100cc6d84654893b2ade718126e2"
+      ]
+    },
+    {
+      "old": 2,
+      "new": 3,
+      "proof": [
+        "da0ac1675503c19ef6debf5570c055d396f9100cc6d84654893b2ade718126e2"
+      ]
+    },
+    {
+      "old": 3,
+      "new": 3,
+      "proof": []
+    },
+    {
+      "old": 1,
+      "new": 4,
+      "proof": [
+        "44b050d3447868ebdbfa9dfbc2c4c0c20200636b053c8b6c251962fe1d5a0825",
+        "8707db50d7b6bd6671221a2d27ee7b12d8e6765501314926c09702b4b95cbfe3"
+      ]
+    },
+    {
+      "old": 2,
+      "new": 4,
+      "proof": [
+        "8707db50d7b6bd6671221a2d27ee7b12d8e6765501314926c09702b4b95cbfe3"
+      ]
+    },
+    {
+      "old": 3,
+      "new": 4,
+      "proof": [
+        "da0ac1675503c19ef6debf5570c055d396f9100cc6d84654893b2ade718126e2",
+        "84a58beb2e24c8e77233f461a1f23fe2514bf146c524ff66dc68617c586fd237",
+        "1629ce363970f0da09d5536cdafac17ad37b4e03c75d29a18a06f1ca8505e4c0"
+      ]
+    },
+    {
+      "old": 4,
+      "new": 4,
+      "proof": []
+    },
+    {
+      "old": 1,
+      "new": 5,
+      "proof": [
+        "44b050d3447868ebdbfa9dfbc2c4c0c20200636b053c8b6c251962fe1d5a0825",
+        "8707db50d7b6bd6671221a2d27ee7b12d8e6765501314926c09702b4b95cbfe3",
+        "8eb8c4adf51d04d735a3e2aab2d9ff52e7c454823d17977c9f7b1e52fa6f924c"
+      ]
+    },
+    {
+      "old": 2,
+      "new": 5,
+      "proof": [
+        "8707db50d7b6bd6671221a2d27ee7b12d8e6765501314926c09702b4b95cbfe3",
+        "8eb8c4adf51d04d735a3e2aab2d9ff52e7c454823d17977c9f7b1e52fa6f924c"
+      ]
+    },
+    {
+      "old": 3,
+      "new": 5,
+      "proof": [
+        "da0ac1675503c19ef6debf5570c055d396f9100cc6d84654893b2ade718126e2",
+        "84a58beb2e24c8e77233f461a1f23fe2514bf146c524ff66dc68617c586fd237",
+        "1629ce363970f0da09d5536cdafac17ad37b4e03c75d29a18a06f1ca8505e4c0",
+        "8eb8c4adf51d04d735a3e2aab2d9ff52e7c454823d17977c9f7b1e52fa6f924c"
+      ]
+    },
+    {
+      "old": 4,
+      "new": 5,
+      "proof": [
+        "8eb8c4adf51d04d735a3e2aab2d9ff52e7c454823d17977c9f7b1e52fa6f924c"
+      ]
+    },
+    {
+      "old": 5,
+      "new": 5,
+      "proof": []
+    },
+    {
+      "old": 1,
+      "new": 6,
+      "proof": [
+        "44b050d3447868ebdbfa9dfbc2c4c0c20200636b053c8b6c251962fe1d5a0825",
+        "8707db50d7b6bd6671221a2d27ee7b12d8e6765501314926c09702b4b95cbfe3",
+        "c9ac828cd77df4403bfdfc48a67c7cec16bfacf3936b85544e38c250676a320e"
+      ]
+    },
+    {
+      "old": 2,
+      "new": 6,
+      "proof": [
+        "8707db50d7b6bd6671221a2d27ee7b12d8e6765501314926c09702b4b95cbfe3",
+        "c9ac828cd77df4403bfdfc48a67c7cec16bfacf3936b85544e38c250676a320e"
+      ]
+    },
+    {
+      "old": 3,
+      "new": 6,
+      "proof": [
+        "da0ac1675503c19ef6debf5570c055d396f9100cc6d84654893b2ade718126e2",
+        "84a58beb2e24c8e77233f461a1f23fe2514bf146c524ff66dc68617c586fd237",
+        "1629ce363970f0da09d5536cdafac17ad37b4e03c75d29a18a06f1ca8505e4c0",
+        "c9ac828cd77df4403bfdfc48a67c7cec16bfacf3936b85544e38c250676a320e"
+      ]
+    },
+    {
+      "old": 4,
+      "new": 6,
+      "proof": [
+        "c9ac828cd77df4403bfdfc48a67c7cec16bfacf3936b85544e38c250676a320e"
+      ]
+    },
+    {
+      "old": 5,
+      "new": 6,
+      "proof": [
+        "8eb8c4adf51d04d735a3e2aab2d9ff52e7c454823d17977c9f7b1e52fa6f924c",
+        "065a1c376ef6f0e13623e2942803f680d9207bfda46e6600acd7d4b3d0fa55ab",
+        "74cfb164c10c6c0743b9c581482bc1a3820661074f3fd520b85eed87662359c0"
+      ]
+    },
+    {
+      "old": 6,
+      "new": 6,
+      "proof": []
+    },
+    {
+      "old": 1,
+      "new": 7,
+      "proof": [
+        "44b050d3447868ebdbfa9dfbc2c4c0c20200636b053c8b6c251962fe1d5a0825",
+        "8707db50d7b6bd6671221a2d27ee7b12d8e6765501314926c09702b4b95cbfe3",
+        "6dfe5b4bc8d0c547dbe0929f2dceee124b1d29affebe153b7fbd734504c441d0"
+      ]
+    },
+    {
+      "old": 2,
+      "new": 7,
+      "proof": [
+        "8707db50d7b6bd6671221a2d27ee7b12d8e6765501314926c09702b4b95cbfe3",
+        "6dfe5b4bc8d0c547dbe0929f2dceee124b1d29affebe153b7fbd734504c441d0"
+      ]
+    },
+    {
+      "old": 3,
+      "new": 7,
+      "proof": [
+        "da0ac1675503c19ef6debf5570c055d396f9100cc6d84654893b2ade718126e2",
+        "84a58beb2e24c8e77233f461a1f23fe2514bf146c524ff66dc68617c586fd237",
+        "1629ce363970f0da09d5536cdafac17ad37b4e03c75d29a18a06f1ca8505e4c0",
+        "6dfe5b4bc8d0c547dbe0929f2dceee124b1d29affebe153b7fbd734504c441d0"
+      ]
+    },
+    {
+      "old": 4,
+      "new": 7,
+      "proof": [
+        "6dfe5b4bc8d0c547dbe0929f2dceee124b1d29affebe153b7fbd734504c441d0"
+      ]
+    },
+    {
+      "old": 5,
+      "new": 7,
+      "proof": [
+        "8eb8c4adf51d04d735a3e2aab2d9ff52e7c454823d17977c9f7b1e52fa6f924c",
+        "065a1c376ef6f0e13623e2942803f680d9207bfda46e6600acd7d4b3d0fa55ab",
+        "f297cfc805337e391be5a5e7b3ccffd0e1538e286014784becbb36d8b5cf452d",
+        "74cfb164c10c6c0743b9c581482bc1a3820661074f3fd520b85eed87662359c0"
+      ]
+    },
+    {
+      "old": 6,
+      "new": 7,
+      "proof": [
+        "c9ac828cd77df4403bfdfc48a67c7cec16bfacf3936b85544e38c250676a320e",
+        "f297cfc805337e391be5a5e7b3ccffd0e1538e286014784becbb36d8b5cf452d",
+        "74cfb164c10c6c0743b9c581482bc1a3820661074f3fd520b85eed87662359c0"
+      ]
+    },
+    {
+      "old": 7,
+      "new": 7,
+      "proof": []
+    }
+  ]
+}

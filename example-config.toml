@@ -52,6 +52,13 @@ key_timeout = 5
 # Maximum key size in bytes
 max_key_size = 1048576  # 1MB
 
+# What the gateway writes on each key it hands out. It relays keys and does
+# not know how they were made: these two lines are YOUR declaration, which
+# it repeats and does not verify. Left out, a key is labelled "key-manager"
+# and is not said to be a QKD key.
+# declared_key_source = "QKD system of site 102"
+# declared_qkd = true
+
 [security]
 # Post-quantum algorithm
 pq_algorithm = "falcon512"
@@ -65,6 +72,27 @@ authorized_keys = "/etc/pq-qkd-proxy/authorized_keys"
 # Path to proxy's private key
 proxy_private_key = "/etc/pq-qkd-proxy/proxy.key"
 
+# The key store: a folder with one key per file, each with its role (SPECS.md
+# section 4.1). Optional. The commands --generate-keys --alg A --role R,
+# --migrate-identity and --print-keys make it, fill it and list it; the folder
+# above it must exist. Once it is named here the gateway opens it at every
+# start and signs its audit log with the folder's audit key. Handshakes still
+# use proxy_private_key.
+# key_store = "/etc/pq-qkd-proxy/keys"
+
+# Orders of the root to change suites (src/suite_order.rs). Optional: without
+# these lines the gateway obeys no order. An order says "move to suite X from
+# a moment, refuse the suites Y from a later moment"; it is signed by the root
+# key with LMS (HSS, RFC 8554), and the gateway verifies it under the root's
+# public key. suite_order_root is a file holding that public key in
+# hexadecimal; suite_order is the file an order arrives in, read at the start
+# and at each SIGHUP (it need not exist until the first order comes). They
+# need key_store above. The gateway remembers the last order it obeyed in
+# suite_order_obeyed (by default the order file's path with ".obeyed") and
+# does not start without it once it has obeyed one.
+# suite_order_root = "/etc/pq-qkd-proxy/root.hss.pub"
+# suite_order = "/etc/pq-qkd-proxy/suite-order"
+
 # Path to proxy's certificate
 proxy_certificate = "/etc/pq-qkd-proxy/proxy.crt"
 
@@ -75,9 +103,12 @@ audit_enabled = true
 audit_log = "/var/log/pq-qkd-proxy/audit.log"
 
 # Signed checkpoints: the gateway signs the audit log's hash chain after this
-# many events, or after this many seconds, whichever comes first. Each
-# checkpoint line is about 23 KB. Needs a persisted identity (--generate-keys);
-# verify with --verify-audit-log.
+# many events, or after this many seconds, whichever comes first. With an
+# audit key in the key store (key_store above, then --generate-keys --alg
+# slh-dsa-shake-256s --role audit) the signature is category 5 and a
+# checkpoint line is about 40 KB. Without one the persisted identity signs
+# (--generate-keys), at category 1, about 23 KB a line. Verify with
+# --verify-audit-log.
 audit_checkpoint_events = 1000
 audit_checkpoint_secs = 300
 

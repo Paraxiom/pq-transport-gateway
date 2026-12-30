@@ -2,7 +2,8 @@
 
 use crate::config::{Config, WIRE_2_1, WIRE_3_2};
 use crate::crypto::HandshakeVersion;
-use anyhow::{anyhow, Result};
+use crate::policy::{self, ClientRegistry};
+use anyhow::{anyhow, Context, Result};
 use base64::{engine::general_purpose, Engine as _};
 use std::collections::HashMap;
 use std::path::Path;
@@ -14,6 +15,12 @@ use tracing::{info, warn};
                     // programmatic-config callers.
 pub struct Authenticator {
     authorized_keys: HashMap<String, AuthorizedKey>,
+    /// The clients of the next wire version, read from the same file
+    /// (`src/policy.rs`). No handshake is checked against it yet.
+    registry: ClientRegistry,
+    /// The lines of today's wire versions that did not read, and why. They
+    /// authorize nobody. (The registry keeps its own: `registry.refused()`.)
+    refused: Vec<policy::Refusal>,
 }
 
 #[derive(Clone, Debug)]
@@ -48,11 +55,97 @@ impl AuthorizedKey {
 
 impl Authenticator {
     pub fn new(config: &Config) -> Result<Self> {
-        let authorized_keys = Self::load_authorized_keys(&config.security.authorized_keys)?;
+        let path = &config.security.authorized_keys;
+        if !Path::new(path).exists() {
+            warn!("Authorized keys file not found: {}", path);
+            return Ok(Self::read(config, ""));
+        }
+        let content = std::fs::read_to_string(path)
+            .with_context(|| format!("reading the authorized keys file {path}"))?;
+        Ok(Self::read(config, &content))
+    }
+
+    /// Who `content`, the text of a clients' file, lets in. The file is read
+    /// once and both kinds of line are taken from that one reading, so the
+    /// two never come from two states of a file that is being written.
+    pub fn read(config: &Config, content: &str) -> Self {
+        let (authorized_keys, refused) = Self::parse_authorized_keys(content);
 
         info!("Loaded {} authorized keys", authorized_keys.len());
 
-        Ok(Self { authorized_keys })
+        // The lines of the next wire version, from the same text. What does
+        // not read is refused and said here; it authorizes nobody.
+        let registry = ClientRegistry::parse(content);
+        for refusal in registry.refused() {
+            warn!(
+                "authorized_keys line {} is refused: {}",
+                refusal.line, refusal.reason
+            );
+        }
+        if registry.key_count() > 0 {
+            info!(
+                "Wire 4.0: {} client(s) with {} key(s) registered ({})",
+                registry.clients().count(),
+                registry.key_count(),
+                if config.proxy.accepts_wire(crate::config::WIRE_4_0) {
+                    "on: proxy.versions lists 4.0"
+                } else {
+                    "off: proxy.versions does not list 4.0, so none of them is let in"
+                }
+            );
+        }
+        // The default is std-5, ML-DSA-87: who is let in with the lighter
+        // suite is said at every start, and so is every registered key that
+        // no suite of its client's list lets in.
+        for (name, lighter, both) in registry.lighter_clients() {
+            info!(
+                "Wire 4.0: {}",
+                crate::policy::lighter_note(name, lighter, both)
+            );
+        }
+        let tunnel_clients = registry.tunnel_clients();
+        if !tunnel_clients.is_empty() {
+            info!(
+                "Wire 4.0: may open a tunnel (tunnel=yes), where relay.handshake is \"4.0\": {}",
+                tunnel_clients.join(", ")
+            );
+        }
+        for (client, key) in registry.keys_that_cannot_sign_in() {
+            warn!(
+                "authorized_keys {}",
+                crate::policy::cannot_sign_in_note(client, key)
+            );
+        }
+
+        Self {
+            authorized_keys,
+            registry,
+            refused,
+        }
+    }
+
+    /// Every line of the file that did not read, of either kind, in the
+    /// order of the lines, with the reason. None of them lets anybody in.
+    pub fn refused_lines(&self) -> Vec<policy::Refusal> {
+        let mut all: Vec<policy::Refusal> = self
+            .refused
+            .iter()
+            .chain(self.registry.refused())
+            .cloned()
+            .collect();
+        all.sort_by_key(|refusal| refusal.line);
+        all
+    }
+
+    /// Today's authorized keys, in no particular order.
+    pub fn keys(&self) -> impl Iterator<Item = &AuthorizedKey> {
+        self.authorized_keys.values()
+    }
+
+    /// The clients of the next wire version (`src/policy.rs`).
+    #[allow(dead_code)] // read by `--print-policy` and the tests; no handshake yet
+    pub fn client_registry(&self) -> &ClientRegistry {
+        &self.registry
     }
 
     /// Construct an Authenticator from an explicit list of keys, bypassing
@@ -62,6 +155,8 @@ impl Authenticator {
         let map = keys.into_iter().map(|k| (k.key_id.clone(), k)).collect();
         Self {
             authorized_keys: map,
+            registry: ClientRegistry::default(),
+            refused: Vec::new(),
         }
     }
 
@@ -107,15 +202,33 @@ impl Authenticator {
         shared
     }
 
+    #[cfg(test)]
     fn load_authorized_keys(path: &str) -> Result<HashMap<String, AuthorizedKey>> {
-        let mut keys = HashMap::new();
-
         if !Path::new(path).exists() {
             warn!("Authorized keys file not found: {}", path);
-            return Ok(keys);
+            return Ok(HashMap::new());
         }
 
         let content = std::fs::read_to_string(path)?;
+        Ok(Self::parse_authorized_keys(&content).0)
+    }
+
+    /// The keys of today's wire versions in the text of a clients' file, and
+    /// the lines of that kind that did not read. A line that does not read
+    /// authorizes nobody; it is said in the log, and returned so that a
+    /// reload can refuse a file that holds one (`src/reload.rs`).
+    fn parse_authorized_keys(
+        content: &str,
+    ) -> (HashMap<String, AuthorizedKey>, Vec<policy::Refusal>) {
+        let mut keys = HashMap::new();
+        let mut refused = Vec::new();
+        let mut refuse = |line_no: usize, reason: String| {
+            warn!("Invalid authorized_keys line {}: {}", line_no + 1, reason);
+            refused.push(policy::Refusal {
+                line: line_no + 1,
+                reason,
+            });
+        };
 
         for (line_no, line) in content.lines().enumerate() {
             let line = line.trim();
@@ -127,21 +240,22 @@ impl Authenticator {
 
             // Parse line: algorithm key_data [perm=a,b] [wire=2.1] [sae=a,b] comment
             let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts
+                .first()
+                .is_some_and(|first| policy::claims_line(first))
+            {
+                // A line of the next wire version, whatever its length: the
+                // client registry reads it and reports on it.
+                continue;
+            }
             if parts.len() < 3 {
-                warn!(
-                    "Invalid authorized_keys line {}: too few fields",
-                    line_no + 1
-                );
+                refuse(line_no, "too few fields".to_string());
                 continue;
             }
 
             let algorithm = parts[0];
             if algorithm != "falcon512+slh-dsa-shake128f" && algorithm != "falcon512+sphincs+" {
-                warn!(
-                    "Unsupported algorithm on line {}: {}",
-                    line_no + 1,
-                    algorithm
-                );
+                refuse(line_no, format!("unsupported algorithm {algorithm}"));
                 continue;
             }
 
@@ -150,7 +264,7 @@ impl Authenticator {
             let decoded = match general_purpose::STANDARD.decode(key_data) {
                 Ok(d) => d,
                 Err(e) => {
-                    warn!("Invalid base64 on line {}: {}", line_no + 1, e);
+                    refuse(line_no, format!("invalid base64: {e}"));
                     continue;
                 }
             };
@@ -158,10 +272,12 @@ impl Authenticator {
             // Expected format: falcon_vk(897) || slh_dsa_shake128f_vk(32)
             // Falcon-512 verification key = 897 bytes
             // SLH-DSA-Shake128f verification key = 32 bytes (PK_seed ‖ PK_root, each 16 bytes)
-            const FALCON_VK_LEN: usize = 897;
-            const SLH_DSA_VK_LEN: usize = 32;
+            // The two lengths are the crate's own (`src/crypto.rs`, which
+            // reads the first from the registry).
+            const FALCON_VK_LEN: usize = crate::crypto::FALCON_512_VK_LEN;
+            const SLH_DSA_VK_LEN: usize = crate::crypto::SLH_DSA_SHAKE128F_VK_LEN;
             if decoded.len() < FALCON_VK_LEN + SLH_DSA_VK_LEN {
-                warn!("Invalid key length on line {}", line_no + 1);
+                refuse(line_no, "invalid key length".to_string());
                 continue;
             }
 
@@ -176,7 +292,7 @@ impl Authenticator {
             let options = match parse_options(&parts[2..]) {
                 Ok(o) => o,
                 Err(e) => {
-                    warn!("Invalid authorized_keys line {}: {}", line_no + 1, e);
+                    refuse(line_no, e.to_string());
                     continue;
                 }
             };
@@ -229,7 +345,7 @@ impl Authenticator {
             );
         }
 
-        Ok(keys)
+        (keys, refused)
     }
 
     pub fn verify_client(&self, falcon_pk: &[u8], sphincs_pk: &[u8]) -> Result<&AuthorizedKey> {
@@ -459,6 +575,8 @@ mod tests {
         for _ in 0..40 {
             let auth = Authenticator {
                 authorized_keys: load(&content),
+                registry: ClientRegistry::default(),
+                refused: Vec::new(),
             };
             assert_eq!(auth.authorized_count(), 2);
             let key = auth.verify_client(&[1u8; 897], &[1u8; 32]).unwrap();
@@ -526,6 +644,8 @@ mod tests {
 
         let auth = Authenticator {
             authorized_keys: keys,
+            registry: ClientRegistry::default(),
+            refused: Vec::new(),
         };
         assert_eq!(auth.count_for_wire(HandshakeVersion::V2), 3);
         assert_eq!(auth.count_for_wire(HandshakeVersion::V3), 1);
@@ -613,6 +733,8 @@ mod tests {
 
         let auth = Authenticator {
             authorized_keys: keys,
+            registry: ClientRegistry::default(),
+            refused: Vec::new(),
         };
         assert_eq!(auth.count_with_sae_ids(), 4);
         assert!(auth.shared_sae_ids().is_empty());
@@ -648,6 +770,55 @@ mod tests {
         }
     }
 
+    /// One file, two readers. A line of the next wire version is left to
+    /// the client registry: today's reader neither takes it for one of its
+    /// own nor counts it, and the registry does not touch today's lines.
+    #[test]
+    fn the_lines_of_the_next_wire_version_are_left_to_the_client_registry() {
+        use crate::suite::SigAlg;
+        let provider = crate::provider::current();
+        let (_, public) = provider
+            .generate_signing_key(crate::keystore::KeyAlg::MlDsa65.sign_algorithm())
+            .unwrap();
+        let next = general_purpose::STANDARD.encode(&public);
+        let file = format!(
+            "{ALG} {} sae=one today's client\n\
+             ml-dsa-65 {next} client=site-102 sae=sae-102\n\
+             ml-dsa-65 broken client=x\n\
+             ml-dsa-65\n\
+             {ALG} {} wire=2.1 an older client\n",
+            line_key(1),
+            line_key(2),
+        );
+        // Today's reader: its two lines, and nothing of the others.
+        let keys = load(&file);
+        assert_eq!(keys.len(), 2);
+        assert!(loaded(&keys, 1).is_some() && loaded(&keys, 2).is_some());
+        // The registry: its one good line, its two refusals, none of today's.
+        let registry = ClientRegistry::parse(&file);
+        assert_eq!(registry.key_count(), 1);
+        assert!(registry.find(SigAlg::MlDsa65, &public).is_some());
+        let refused: Vec<usize> = registry.refused().iter().map(|r| r.line).collect();
+        assert_eq!(refused, [3, 4]);
+
+        // Through the gateway's own loader, from a file.
+        let path = std::env::temp_dir().join(format!("pqtg-auth-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&path, &file).unwrap();
+        let mut config = Config::default();
+        config.security.authorized_keys = path.display().to_string();
+        let auth = Authenticator::new(&config).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(auth.authorized_count(), 2);
+        assert_eq!(auth.client_registry().key_count(), 1);
+        assert_eq!(auth.client_registry().refused().len(), 2);
+        // A file that is not there: nobody, of either kind.
+        let auth = Authenticator::new(&config).unwrap();
+        assert_eq!(
+            (auth.authorized_count(), auth.client_registry().key_count()),
+            (0, 0)
+        );
+    }
+
     /// Two keys may list the same SAE ID. It is allowed, and reported, since
     /// each of them can then use up that SAE's keys.
     #[test]
@@ -665,6 +836,8 @@ mod tests {
                 line_key(4),
                 line_key(5),
             )),
+            registry: ClientRegistry::default(),
+            refused: Vec::new(),
         };
         assert_eq!(
             auth.shared_sae_ids(),

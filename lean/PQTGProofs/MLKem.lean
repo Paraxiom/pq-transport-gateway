@@ -1,14 +1,14 @@
 /-
   PQTGProofs.MLKem
 
-  ML-KEM-768 (FIPS 203) parameter conformance + correctness scaffold.
+  Size and number checks for ML-KEM-768 (FIPS 203).
 
-  Scope: this file proves *parameter conformance* against FIPS 203 — that
-  the moduli, dimensions, and byte sizes used by `paraxiom-pqc::kem` match
-  the standard. It does NOT prove IND-CCA security or implementation
-  correctness of the underlying lattice arithmetic; those are inherited
-  as assumptions from FIPS 203 and from the `ml-kem` crate, which states
-  in its README that it has never been independently audited.
+  Scope: constants and arithmetic: the modulus, the dimensions and the byte
+  sizes used by `paraxiom-pqc::kem`, as FIPS 203 gives them. Nothing here is
+  a security property, and nothing here checks the implementation. IND-CCA
+  security and the correctness of the lattice arithmetic are assumed from
+  FIPS 203 and of the `ml-kem` crate, which states in its README that it has
+  never been independently audited.
 
   Mirrors: src/crypto.rs (KEM_ALG = MlKem768; encapsulate_to, EphemeralKemKey).
 -/
@@ -44,7 +44,7 @@ def ct_size : ℕ := 1088
 /-- ML-KEM-768 shared secret size in bytes. -/
 def ss_size : ℕ := 32
 
-/-! ## Parameter conformance lemmas -/
+/-! ## Size and number checks -/
 
 /-- q = 3329 is prime. Foundational to the module-LWE hardness assumption. -/
 theorem mlkem_q_prime : Nat.Prime q := by norm_num [q]
@@ -91,8 +91,9 @@ theorem mlkem_pk_lt_mtu : pk_size < 1500 := by norm_num [pk_size]
 /-- ML-KEM-768 ciphertext fits in a single MTU (1088 < 1500). -/
 theorem mlkem_ct_lt_mtu : ct_size < 1500 := by norm_num [ct_size]
 
-/-- ML-KEM-768 provides NIST Level 3 (192-bit classical, 128+ bit PQ).
-    The shared secret is 32 bytes = 256 bits; Grover halves to 128. -/
-theorem mlkem_security_level : ss_size * 8 / 2 ≥ 128 := by norm_num [ss_size]
+/-- Half the bits of the 32-byte shared secret is at least 128. Arithmetic
+    only: it is not a statement about the security level of ML-KEM-768,
+    which is NIST category 3. -/
+theorem mlkem_half_secret_bits_ge_128 : ss_size * 8 / 2 ≥ 128 := by norm_num [ss_size]
 
 end PQTGProofs.MLKem

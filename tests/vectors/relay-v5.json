@@ -9,18 +9,21 @@
     "server_falcon_vk": "byte[i]=(13i+5)&255, 897 bytes",
     "slh_dsa_vk": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
     "timestamp": 1789000000,
-    "kem_ss": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"
+    "kem_ss": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+    "physical_key": "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
   },
   "expected": {
     "hello_digest": "f0adf0703d30d83e354b4025f365960e3a4c05fd199bd0d8102885748b73ac95",
     "transcript": "ee0559a42d76a757f77752c7488d2ff92fcba47d246313fc4157ca6253b885bf",
     "key_c2s": "34429194aefebcfcfdcff393c588e5b287cd1eebc0d484d10cec1cd621950d93",
     "key_s2c": "5206f167eddf3fb7e0bb6995fd67da29910d07b197f81a6f6d91fe46db1c69bf",
-    "ratchet_epoch1_hash_only_from_c2s": "a6f8a562479274817d866f94a1286f57545c47c194d17b3576fab1439651cd75",
-    "ratchet_epoch2_with_fresh_kem_ss_from_epoch1": "c14e9e7ae1d6a0117d43bdccbe05922c63b6272d6d34ab47f8a1ee5b62c9e430"
+    "ratchet_epoch1_hash_only_from_c2s": "081204e2e69221301da4fb075ffe3ca323a3ae33f00d2da9a98bae37b5916bdc",
+    "ratchet_epoch2_kem_only_from_epoch1": "9b12149de9e795f5af00233773e943f45366177f115b825b5277361f7095b604",
+    "ratchet_epoch3_kem_and_physical_from_epoch2": "94a05201260632b90cc6c15dca984c7cdc1adc33ae9b5d1cb4a15b7231b6bfd3",
+    "ratchet_epoch4_physical_only_from_epoch3": "aa3acabc129105ac3a7a88e9122521c0aaa7516098c12b5b229ad73dd0c029b7"
   },
   "rules": {
-    "directional_key": "HMAC(kem_ss, D[key/dir]||len||transcript)",
-    "ratchet": "HMAC(k_n, D[ratchet]||len(4)||be32(n+1)||len||fresh)"
+    "directional_key": "HMAC(kem_ss, D[relay/v4/key/dir]||len||transcript)",
+    "ratchet": "HMAC(k_n, D[relay/v5/ratchet]||len(4)||be32(n+1)||len||fresh||len||physical), fresh and physical empty when absent"
   }
 }

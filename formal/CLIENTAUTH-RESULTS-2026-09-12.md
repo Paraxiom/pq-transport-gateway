@@ -1,6 +1,6 @@
 # Client-authenticated hello: Verifpal results (backlog B6, closes F1)
 
-*2026-09-12. Companion to `formal/VERIFICATION-RESULTS-2026-09-12.md` (the v2 model, M1). Verifpal 1.4.10, same binary, same abstractions. Language kept deliberately unambitious.*
+*2026-09-12. Companion to `formal/VERIFICATION-RESULTS-2026-09-12.md` (the v2 model, M1). Verifpal 1.4.10, same binary, same abstractions.*
 
 ## What changed in the model
 
@@ -47,12 +47,12 @@ The hello is one-shot: the server has contributed no nonce before it accepts the
 
 ## B8 follow-up (same day): the replay is closed in code, not in the model
 
-The residual above is closed server-side (`src/replay.rs`, `proxy::admit_hello_v3`): the hello now carries a signed `timestamp`, the server refuses anything outside `±proxy.hello_max_skew_secs` (default 120 s) of its clock, and inside that window a bounded replay guard refuses a `client_random` it has already admitted (window = 2 × skew when this was written; that was one second short, and it is 2 × skew + 2 s since 2026-11-12, see the changelog; capacity `proxy.hello_replay_cache_entries`, default 131072, fails closed when full; only signature-valid, in-window hellos are ever inserted). Unit tests cover first sight admitted, replay refused inside the window, the recording refused beyond it by the timestamp, stale/future-dated hellos refused before the guard, invalid signatures refused before both, and the full cache failing closed.
+The residual above is closed server-side (`src/replay.rs`, `proxy::admit_hello_v3`): the hello now carries a signed `timestamp`, the server refuses anything outside `±proxy.hello_max_skew_secs` (default 120 s) of its clock, and inside that window a bounded replay guard refuses a `client_random` it has already admitted (window = 2 × skew, capacity `proxy.hello_replay_cache_entries`, default 131072, fails closed when full; only signature-valid, in-window hellos are ever inserted). Unit tests cover first sight admitted, replay refused inside the window, the recording refused beyond it by the timestamp, stale/future-dated hellos refused before the guard, invalid signatures refused before both, and the full cache failing closed.
 
 **What the model can and cannot say about it.** Verifpal has no clocks and no server state across sessions, so the `authentication? Client -> Server: hello_sig` query remains FAIL by construction; the model is not re-run for B8 and no query was weakened. The claim is therefore: *symbolically*, both session keys and server authentication hold in both hybrid directions; *operationally*, a recorded hello is refused inside the window by the guard and outside it by the timestamp, so a replay cannot make the server spend a QKD key. Turning that into a proof needs a third flight with a server nonce (recipient-generated context), which is the cleaner protocol and remains the long-term option.
 
-## How to say this
+## What this establishes
 
-Say: *"With a client-signed hello, the PQTG handshake is symbolically verified (Verifpal 1.4.10, 2 sessions unchanged at 3, under the same assumptions as the M1 run) for session-key confidentiality on both sides and server authentication, in both hybrid directions: QKD key broken, and QKD key public. The client's hello is authenticated but not yet replay-protected; a replay costs the server a QKD key allocation, not any secret."*
+**Established:** *"With a client-signed hello, the PQTG handshake is symbolically verified (Verifpal 1.4.10, 2 sessions unchanged at 3, under the same assumptions as the M1 run) for session-key confidentiality on both sides and server authentication, in both hybrid directions: QKD key broken, and QKD key public. The client's hello is authenticated but not yet replay-protected; a replay costs the server a QKD key allocation, not any secret."*
 
-Do not say: "mutually authenticated" without the replay caveat, "proven secure", or anything implying the relay handshake (a different protocol) is covered.
+**Not established, and not to be claimed:** "mutually authenticated" without the replay caveat, "proven secure", or anything implying the relay handshake (a different protocol) is covered.

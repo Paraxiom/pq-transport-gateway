@@ -8,7 +8,7 @@
 //!   POST /api/v1/keys/{master_SAE_ID}/dec_keys
 //!
 //! These tests exercise the `QkdClient` end-to-end against the emulator —
-//! no real QKD hardware required. Reviewers and KirQ engineers can run
+//! no real QKD hardware required. Reviewers can run
 //! `cargo test --test etsi014_emulator` and verify the proxy speaks the
 //! standard correctly.
 

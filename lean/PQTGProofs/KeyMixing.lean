@@ -1,12 +1,17 @@
 /-
   PQTGProofs.KeyMixing
 
-  SHA3-256 key-mixing parameter conformance (QKD + PQC hybrid).
+  Size checks for SHA3-256 key mixing (QKD + PQC hybrid).
 
-  Scope: byte-level structural lemmas for the `mix_keys` function — domain
-  separator length, output size, deterministic structure. Does NOT prove
-  collision/preimage resistance of SHA3-256; those are inherited from the
-  Keccak family.
+  Scope: constants and arithmetic for the `mix_keys` function: the length of
+  its label, its output size. Nothing here is a security property, and
+  nothing here says what the mixing achieves: that the mixed key stays
+  secret when either input stays secret is not stated in this file.
+  Collision and preimage resistance of SHA3-256 are assumed.
+
+  Renamed on 2026-11-11, because the names promised more than the
+  statements: `domain_separation_prevents_collision`, `pqc_only_fallback`,
+  `sha3_256_collision_resistance`, `sha3_256_preimage_resistance`.
 
   Mirrors: src/crypto.rs (mix_keys, KEY_MIXING_LABEL = "pqtg-key-mixing-v2").
 -/
@@ -32,7 +37,7 @@ def max_qkd_key : ℕ := 1048576
 /-- Length-prefix field size used for the QKD-key length frame (`u32`). -/
 def length_prefix_size : ℕ := 4
 
-/-! ## Parameter conformance lemmas -/
+/-! ## Size checks -/
 
 theorem sha3_256_output : sha3_output = 32 := rfl
 theorem domain_separator : domain_sep_len = 18 := rfl
@@ -48,21 +53,17 @@ theorem mixed_key_size : sha3_output = 32 := sha3_256_output
 theorem pqc_half_well_formed : pqc_key_size > 0 ∧ pqc_key_size = 32 := by
   constructor <;> norm_num [pqc_key_size]
 
-/-- Domain-separator length is positive (prevents cross-protocol collision
-    with sibling KDFs that share SHA3-256 but differ in domain). -/
-theorem domain_separation_prevents_collision : domain_sep_len > 0 := by
+/-- The label is not empty. Arithmetic only: it does not show that the label
+    keeps this use of SHA3-256 apart from another. -/
+theorem domain_separator_nonempty : domain_sep_len > 0 := by
   norm_num [domain_sep_len]
 
-/-- PQC-only fallback: when QKD is unavailable, the PQC secret (32 bytes)
-    flows through directly; the output remains 32 bytes (same hash output). -/
-theorem pqc_only_fallback : pqc_key_size = sha3_output := by
+/-- The PQC secret and the hash output have the same size, 32 bytes. -/
+theorem pqc_key_size_eq_sha3_output : pqc_key_size = sha3_output := by
   norm_num [pqc_key_size, sha3_output]
 
-/-- The PQC shared secret provides 256 bits of entropy. ML-KEM-768 targets
-    NIST PQC security category 3 (~192-bit post-quantum security level);
-    informal heuristics that "Grover halves classical bit-strength" should
-    not be conflated with this structural fact — see `docs/THREAT-MODEL.md`
-    for the security argument. -/
+/-- 32 bytes are 256 bits. Arithmetic only: it says nothing about the
+    entropy of the secret. ML-KEM-768 is NIST security category 3. -/
 theorem pqc_secret_bits : pqc_key_size * 8 = 256 := by
   norm_num [pqc_key_size]
 
@@ -72,12 +73,13 @@ theorem qkd_key_max_size : max_qkd_key = 2 ^ 20 := by norm_num [max_qkd_key]
 theorem mixing_input_size : domain_sep_len + length_prefix_size + pqc_key_size ≥ 54 := by
   norm_num [domain_sep_len, length_prefix_size, pqc_key_size]
 
-/-- SHA3-256 collision resistance: 128 bits (birthday on 256-bit output). -/
-theorem sha3_256_collision_resistance : sha3_output * 8 / 2 = 128 := by
+/-- Half of the 256 output bits is 128, the generic birthday bound for a hash
+    of that size. Arithmetic only: collision resistance is assumed. -/
+theorem sha3_256_half_output_bits : sha3_output * 8 / 2 = 128 := by
   norm_num [sha3_output]
 
-/-- SHA3-256 preimage resistance: 256 bits (full output length). -/
-theorem sha3_256_preimage_resistance : sha3_output * 8 = 256 := by
+/-- The output is 256 bits. Arithmetic only: preimage resistance is assumed. -/
+theorem sha3_256_output_bits : sha3_output * 8 = 256 := by
   norm_num [sha3_output]
 
 end PQTGProofs.KeyMixing

@@ -1,0 +1,117 @@
+// PQTG wire 4.0, core model, variant: the client-to-server key leaks before any frame
+// ---------------------------------------------------------------------------
+// The core of the wire 4.0 handshake: formal/pqtg-v4-handshake.vp with the
+// offer, the chosen suite, the key mode and the server's parameters as public
+// constants that both ends hold and that are under the signatures, but that
+// do not travel. The attacker then has four fewer values to replace, and the
+// model runs in seconds, so it can be taken to saturation. Whether those four
+// values can be changed in transit is the question of pqtg-v4-handshake.vp
+// and of its mutants, not of the core models.
+//
+// Variant: `leaks k_c2s_c` as soon as the client has derived it. Expected:
+// that key and the request are lost and the attacker can put a request of
+// its own into this session (the query on req_frame FAILS), which is the
+// trade the design states for a session layer without a signature inside
+// each message. The other direction's key, the delivered key and the
+// response frame hold.
+
+attacker[active]
+
+principal Server[
+    knows public alg_mldsa65
+    knows public dom_hello
+    knows public dom_transcript
+    knows public dom_salt
+    knows public version
+    knows public timestamp
+    knows public target
+    knows public hello_params
+    knows public n0
+    knows public ad
+    knows public offer
+    knows public chosen
+    knows public key_mode
+    knows public server_params
+    knows private qkd_key
+    knows private delivered
+    knows private server_sk
+    server_pk = PUBKEY(server_sk)
+    generates server_random
+]
+
+principal Client[
+    knows public alg_mldsa65
+    knows public dom_hello
+    knows public dom_transcript
+    knows public dom_salt
+    knows public version
+    knows public timestamp
+    knows public target
+    knows public hello_params
+    knows public n0
+    knows public ad
+    knows public offer
+    knows public chosen
+    knows public key_mode
+    knows public server_params
+    knows private qkd_key
+    knows private request
+    knows private client_sk
+    client_pk = PUBKEY(client_sk)
+    generates client_random
+    generates kem_sk
+    kem_ek = PUBKEY(kem_sk)
+    hello_digest = HASH(HASH(version, client_random, timestamp, target, offer), HASH(kem_ek, client_pk, hello_params))
+    hello_sig = SIGN(client_sk, HASH(alg_mldsa65, dom_hello, hello_digest))
+]
+
+Server -> Client: [server_pk]
+Client -> Server: [client_pk]
+Client -> Server: client_random, kem_ek, hello_sig
+
+principal Server[
+    hello_digest_s = HASH(HASH(version, client_random, timestamp, target, offer), HASH(kem_ek, client_pk, hello_params))
+    _ = SIGNVERIF(client_pk, HASH(alg_mldsa65, dom_hello, hello_digest_s), hello_sig)?
+    generates kem_r
+    kem_ss, kem_ct = KEM_ENCAP(kem_ek, kem_r)
+    transcript_s = HASH(version, hello_digest_s, hello_sig, HASH(server_random, chosen, server_pk, kem_ct), HASH(key_mode, server_params))
+    transcript_sig = SIGN(server_sk, HASH(alg_mldsa65, dom_transcript, transcript_s))
+    k_c2s_s, k_s2c_s = HKDF(HASH(dom_salt, transcript_s), CONCAT(kem_ss, qkd_key), transcript_s)
+]
+
+Server -> Client: server_random, kem_ct, transcript_sig
+
+principal Client[
+    transcript_c = HASH(version, hello_digest, hello_sig, HASH(server_random, chosen, server_pk, kem_ct), HASH(key_mode, server_params))
+    _ = SIGNVERIF(server_pk, HASH(alg_mldsa65, dom_transcript, transcript_c), transcript_sig)?
+    kem_ss_c = KEM_DECAP(kem_sk, kem_ct)
+    k_c2s_c, k_s2c_c = HKDF(HASH(dom_salt, transcript_c), CONCAT(kem_ss_c, qkd_key), transcript_c)
+    leaks k_c2s_c
+    req_frame = AEAD_ENC(k_c2s_c, n0, request, ad)
+]
+
+Client -> Server: req_frame
+
+principal Server[
+    request_s = AEAD_DEC(k_c2s_s, n0, req_frame, ad)?
+    resp_frame = AEAD_ENC(k_s2c_s, n0, delivered, ad)
+]
+
+Server -> Client: resp_frame
+
+principal Client[
+    delivered_c = AEAD_DEC(k_s2c_c, n0, resp_frame, ad)?
+]
+
+queries[
+    confidentiality? k_c2s_s
+    confidentiality? k_s2c_s
+    confidentiality? k_c2s_c
+    confidentiality? k_s2c_c
+    confidentiality? delivered
+    confidentiality? request
+    authentication? Server -> Client: transcript_sig
+    authentication? Client -> Server: hello_sig
+    authentication? Client -> Server: req_frame
+    authentication? Server -> Client: resp_frame
+]

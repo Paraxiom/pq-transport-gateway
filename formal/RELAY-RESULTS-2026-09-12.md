@@ -1,6 +1,6 @@
 # PQTG relay handshake: Verifpal results (2026-09-12)
 
-*Companion to `VERIFICATION-RESULTS-2026-09-12.md` (gateway handshake). Same tool (Verifpal 1.4.10, official release binary), same abstractions, same deliberately unambitious language. The relay is a different protocol from the gateway: its own six-input transcript (`relay_transcript`, which includes the client's Falcon vk), two directional keys (`derive_directional_key` with c2s/s2c labels), and no QKD leg.*
+*Companion to `VERIFICATION-RESULTS-2026-09-12.md` (gateway handshake). Same tool (Verifpal 1.4.10, official release binary), same abstractions. The relay is a different protocol from the gateway: its own six-input transcript (`relay_transcript`, which includes the client's Falcon vk), two directional keys (`derive_directional_key` with c2s/s2c labels), and no QKD leg.*
 
 **Update, same day:** the relay now ships with client authentication (wire `relay-2`, see *Next* item 1); the "as shipped" rows below describe `relay-1`, and the `client-auth` rows describe what ships now.
 
@@ -44,13 +44,8 @@ At one session the honest client's `key_c2s_c`/`key_s2c_c` hold under the pin. A
 ### R4 (holds, symbolically): forward secrecy
 With the server's long-term key leaked after the handshake, the honest client's keys stay confidential at one session (`c0c0a0`); the two-session run inherits R3. On the client-authenticated model, with **both** long-term keys leaked afterwards, all four directional keys stay confidential at two sessions, unchanged at three. That is THREAT-MODEL T3/S5 ("argued, not proved") now symbolically checked for the relay: the session secret comes from an ephemeral ML-KEM key pair and the Falcon keys only ever sign.
 
-## How to say this
+## What this establishes
 
-Say: *"The relay handshake is symbolically verified (Verifpal 1.4.10) for server authentication to a pinned client and, at one session, for the confidentiality of the pinned client's keys; the relay server does not authenticate its clients (by design today, gated by libp2p in the QuantumHarmony deployment), which a client-signed hello with a server-side allow-list closes in the model. Forward secrecy against later loss of both identity keys holds symbolically for the authenticated variant."*
+**Established:** *"The relay handshake is symbolically verified (Verifpal 1.4.10) for server authentication to a pinned client and, at one session, for the confidentiality of the pinned client's keys; the relay server does not authenticate its clients (by design today, gated by libp2p in the QuantumHarmony deployment), which a client-signed hello with a server-side allow-list closes in the model. Forward secrecy against later loss of both identity keys holds symbolically for the authenticated variant."*
 
-Do not say: "mutually authenticated relay", "proven secure", or that an unpinned relay client is protected by anything.
-
-## Next
-1. ~~**B10**: implement relay client authentication~~ **Done the same day (wire `relay-2`).** `src/relay.rs`: `ClientPolicy::Authorized(fingerprints)` on the server (`relay.authorized_clients`, `--client`), a signed and time-stamped `RelayHello`, and a replay guard (`src/replay.rs`, window 2 × 120 s) checked in the order allow-list → signature → freshness → first sight, before encapsulation. `ClientPolicy::AnyClient` (`relay.allow_any_client`, `--any-client`) is the explicit, WARN-logged opt-out. **`pqtg-relay-handshake-clientauth.vp` is now the model of the shipped relay**; `pqtg-relay-handshake.vp` documents `relay-1`. The replay guard is stateful and outside the symbolic model, so the `hello_sig` injectivity query stays FAIL by construction, as for the gateway (`CLIENTAUTH-RESULTS-2026-09-12.md`).
-2. Report R3 upstream together with gateway F3 (same pattern, second protocol; B9, drafted in `formal/upstream/`).
-3. Model the ratchet (`DirectionalCipher` epochs) separately; nothing here covers it.
+**Not established, and not to be claimed:** "mutually authenticated relay", "proven secure", or that an unpinned relay client is protected by anything.

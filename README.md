@@ -1,8 +1,13 @@
 # PQTG — Post-Quantum Transport Gateway
 
-A security gateway that replaces vulnerable classical TLS with post-quantum
-cryptography for QKD infrastructure, protecting against quantum computer
-attacks on authentication and transport.
+**Traffic recorded today can be decrypted later.** Many links still agree their
+keys with elliptic curves or RSA, which a large enough quantum computer
+breaks. Someone who copies the traffic now only has to wait. For data that
+must stay secret for years, the exposure has already begun.
+
+PQTG is a gateway you put in front of a sensitive link. It carries the link
+over post-quantum cryptography, so you can protect it now and migrate the
+systems behind it at your own pace.
 
 📄 **Citation**: S. Cormier, "Post-Quantum Protection of QKD Key Delivery: the
 ETSI GS QKD 014 Interface," Zenodo, version 3, November 2026.
@@ -10,33 +15,61 @@ DOI: [10.5281/zenodo.24141165](https://doi.org/10.5281/zenodo.24141165).
 Version 3 corrects errors in the earlier versions (September 2025, February
 2026); its first page lists them. Please cite version 3.
 
-## The problem
+## Why it is needed
 
-QKD vendors (Toshiba, IDQuantique) use classical TLS for their management
-APIs, creating a vulnerability where TLS certificates could be compromised
-by quantum computers, allowing attackers to steal quantum keys. This
-undermines the quantum security that QKD is supposed to provide.
+- **The recording happens before the quantum computer exists.** Changing the
+  algorithms later does not protect what was copied earlier.
+- **Replacing cryptography inside every system takes years.** A gateway
+  protects the link first, without changing the application behind it.
+- **Quantum key distribution (QKD) has the same gap.** The keys are made by
+  physics, but the standard interface that delivers them (ETSI GS QKD 014)
+  runs over TLS. Where that TLS uses a classical key exchange, whoever
+  records the delivery and breaks it later has the keys.
 
-## The solution
+## Where it fits
 
-PQTG sits directly on the QKD machine and:
+| Your situation | What PQTG does |
+|---|---|
+| A QKD system delivers keys over classical TLS | Carries the delivery over post-quantum cryptography; the vendor's TLS stays on the local machine |
+| A link between two sites carries data that must stay secret for years | Two PQTG relays carry any TCP service between them |
+| You are rebuilding links after a security incident | Lets only listed keys in and protects the rebuilt link; for key delivery, it also signs a log of what it delivered |
 
-1. Listens only on a quantum-safe port for external clients
-2. Admits only clients listed in `authorized_keys` (one Falcon-512 and one
-   SLH-DSA-Shake128f public key each); a protocol v3 client also proves it
-   holds the Falcon-512 key by signing its hello
-3. Establishes session keys via **ML-KEM-768** key encapsulation (FIPS 203)
-4. Translates inbound requests to the vendor's TLS API on `localhost`
-5. Optionally mixes a per-session QKD key into the PQC session key (hybrid,
-   protocol v3 only)
+**It is not a tool for stopping an attack in progress.** It does not find or
+remove an intruder, and someone who controls a machine at either end, or holds
+an authorized key, is not stopped by it. During an incident, isolate the link
+and replace its credentials first.
 
-External access is always post-quantum secure; the vendor's classical TLS
-is never exposed beyond the loopback interface.
+## What has been tested
+
+- **NIST's test server.** On 26 December 2026 the gateway's AES-256-GCM,
+  SHA3-256 and HMAC-SHA3-256 passed all 569 cases of a sample session on
+  NIST's ACVTS Demo server. That is a test and not a validation: PQTG has no
+  NIST certificate. See `tools/acvp-symmetric`.
+- **NIST's published cases** for the same three: 1,431 compared, 1,431 equal.
+- **The test suite**: 1,638 tests pass on Linux with Rust 1.101.
+- **Formal checks** of named properties, in models and on parts of the code.
+- **A review of 3.1.0** gave seven findings. All seven are fixed.
+
+The details, and what has not been done, are on one page:
+`docs/ASSURANCE-STATUS-2026-11-12.md`.
+
+## How it works
+
+For key delivery, PQTG runs on the machine that hands out the keys and:
+
+1. Listens on a post-quantum port for external clients
+2. Admits only clients listed in `authorized_keys`; the client signs its hello
+   to prove it holds its key
+3. Agrees session keys with **ML-KEM** (FIPS 203)
+4. Passes requests to the key manager's own API on the local machine
+5. Can mix a key from the key manager into the session key (hybrid)
 
 ## Cryptographic stack
 
 PQTG is written entirely in Rust. The post-quantum, AEAD and hash primitives
 below go through **[paraxiom-pqc](https://github.com/Paraxiom/paraxiom-pqc)** (pure Rust):
+
+The default gateway protocol, wire `3.2`, uses:
 
 | Layer            | Algorithm                  | Standard       |
 |------------------|----------------------------|----------------|
@@ -46,6 +79,10 @@ below go through **[paraxiom-pqc](https://github.com/Paraxiom/paraxiom-pqc)** (p
 | Audit checkpoints| SLH-DSA-Shake128f (the gateway's own identity key) | FIPS 205 |
 | AEAD             | AES-256-GCM                | NIST SP 800-38D |
 | Transcript / KDF | SHA3-256                   | FIPS 202       |
+
+Wire `4.0`, off unless you list it, lets a client choose among suites you
+allow. Its default is ML-KEM-1024 with ML-DSA-87 (FIPS 203 and 204); others
+sign with ML-DSA-65, Falcon-512 or SLH-DSA.
 
 > The classical-TLS client to the vendor's KME (loopback / private VLAN) depends
 > on `ring` (C + assembly) for the classical handshake. The network-exposed
@@ -113,14 +150,9 @@ vendor_cert = "/etc/qkd/vendor-cert.pem"
 
 [security]
 pq_algorithm   = "falcon512"
-sig_algorithm  = "sphincsplus"
-authorized_keys   = "/etc/pq-qkd-proxy/authorized_keys"
-proxy_private_key = "/etc/pq-qkd-proxy/proxy.key"
-proxy_certificate = "/etc/pq-qkd-proxy/proxy.crt"
+sig_algorithm  = "slh-dsa-shake128f"
+authorized_keys = "/etc/pq-qkd-proxy/authorized_keys"
 ```
-
-`example-config.toml` has every setting. One key has one line in
-`authorized_keys`: a second line for the same key is ignored, with a warning.
 
 ## Authorized keys format
 
@@ -173,28 +205,37 @@ falcon512+slh-dsa-shake128f <base64(falcon_vk(897) || slh_dsa_vk(32))> perm=read
 
 ## Formal verification
 
-Lean 4 parameter-conformance lemmas live under [`lean/`](lean/). They prove
-*size and structural* properties (byte sizes, framing limits, transcript
-shape, NTT compatibility, primality of moduli) against the FIPS standards.
-They do *not* re-derive cryptographic security from lattice arithmetic;
-EUF-CMA / IND-CCA properties are inherited as assumptions from the
-respective standards and from the `paraxiom-pqc` crate, which has not been
-externally audited (see `SECURITY.md`).
+Lean 4 files live under [`lean/`](lean/); [`lean/README.md`](lean/README.md)
+says what each one states. There are two kinds:
+
+- *Size checks* (byte sizes, framing limits, parameter values, primality of
+  moduli) against the FIPS standards. They are arithmetic on constants
+  copied by hand, not security properties.
+- *Model properties*: statements that hold for every input of a small model
+  of one mechanism (the record layer, the suite rules, the transcript
+  encoding, the hello replay guard, the key schedule against a symbolic
+  attacker, agreement on the signed fields). They do not show that the Rust
+  code implements the model.
+
+Neither kind re-derives cryptographic security from lattice arithmetic.
+EUF-CMA / IND-CCA properties are assumptions, inherited from the respective
+standards and from the `paraxiom-pqc` crate. Where a theorem needs such an assumption, it is
+a stated hypothesis of that theorem. No file declares an axiom.
 
 ```bash
-cd lean
-lake update
-lake build
+sh lean/check.sh
 ```
 
 ## Status
 
-This is `3.1.3`: `3.1.2` with the current release of `paraxiom-pqc` (0.3.4).
-`3.1.2` brought the dependencies of `3.1.1` up to date so that `cargo audit`
-reports no vulnerability. `3.1.1` corrected seven findings of a
-review of `3.1.0`, the first being that the gateway did not enforce
-`proxy.max_connections`; **`3.1.0` should be upgraded** ("Before upgrading from 3.1.0" in
-`CHANGELOG.md`). It speaks the same wire versions as `3.1.0`.
+This is `4.0.0`. The gateway's default wire is still `3.2`. The relay speaks
+`relay-7` and refuses the `relay-4` of 3.x, so both ends of a tunnel must be
+upgraded together. Wire `4.0`, where the client chooses its algorithms, is
+off unless the settings list it. See "Before upgrading from 3.1.3" in
+`CHANGELOG.md`.
+
+`3.1.1` corrected seven findings of a review of `3.1.0`, and `3.1.2` brought
+its dependencies up to date: **anything before `3.1.2` should be upgraded**.
 
 `3.1.0` turned wire `2.1` off by default, bound SAE IDs to client keys and
 limited each client's handshakes and key requests; **`3.0.0` should be
@@ -210,12 +251,11 @@ direction its own key and accepts only the next expected frame, on wire
 upgraded together. See `CHANGELOG.md`. **`1.0.0` is yanked**: its
 signature-only "shared secret" function did not produce a shared secret.
 
-Despite the major number, this should still be considered **pre-stable**:
-the major version counts wire breaks, not maturity. Open issues track
-production gaps including mutual auth and DoS hardening, and known limits
-are listed in `docs/THREAT-MODEL.md` (§6). It has not been externally
-audited. Pin exactly (`= "3.1.3"`) if you depend on this for anything
-load-bearing.
+PQTG 4.0 is ready for evaluation and pilots. The gateway's default protocol,
+wire `3.2`, is unchanged since 3.0.0. A new major version means that a wire
+or the library's interface changed. Known limits are listed in
+`docs/THREAT-MODEL.md` (§6). Pin the version exactly (`= "4.0.0"`).
+
 
 ## License
 

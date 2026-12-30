@@ -1,9 +1,9 @@
 [package]
 name = "pq-transport-gateway"
-version = "3.1.3"
+version = "4.0.0"
 edition = "2021"
 authors = ["Paraxiom Technologies Inc. <security@paraxiom.org>"]
-description = "Post-quantum secure proxy for QKD infrastructure (ETSI 014). 3.x fixes AES-GCM nonce reuse in 2.0.0 and is wire-incompatible with 2.x; do not use 2.0.0 or 1.0.0."
+description = "Post-quantum gateway for sensitive links: carries QKD key delivery (ETSI GS QKD 014) and any TCP service over ML-KEM with post-quantum signatures, to protect traffic recorded today against a later quantum computer. Do not use 1.0.0 or 2.0.0."
 license = "GPL-3.0-only"
 keywords = ["quantum", "cryptography", "post-quantum", "qkd", "proxy"]
 categories = ["cryptography", "network-programming"]
@@ -26,7 +26,10 @@ path = "src/lib.rs"
 # checks the Falcon degree against the key's label; fuzz/ inherits it through
 # the path dependency and kani/ names the same version. See
 # docs/THREAT-MODEL.md (A10).
-paraxiom-pqc = "0.3.4"
+#
+# 0.3.2 has LMS and HSS signature verification (feature `lms-verify`), which
+# src/suite_order.rs uses to check an order of the root.
+paraxiom-pqc = { version = "0.3.5", features = ["lms-verify"] }
 
 # Transitive versions are resolved from the vendored ml-dsa/slh-dsa forks.
 
@@ -41,7 +44,7 @@ hmac = "0.12"
 tokio = { version = "1.0", features = ["full"] }
 # Already in the tree via tokio. Used directly for TCP keepalive, which tokio
 # does not expose on TcpStream. Pure Rust bindings, no C compiled.
-socket2 = "0.6"
+socket2 = { version = "0.6", features = ["all"] }
 
 # Networking  
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
@@ -71,6 +74,29 @@ thiserror = "1.0"
 # Time handling  
 chrono = { version = "0.4", features = ["serde"] }
 
+# Verus, the program verifier (formal/VERUS-SESSION-RESULTS-2026-11-13.md).
+# Its library is needed only to check the specifications written on the
+# session code: `cargo verus verify --features verus --lib`. Optional, and
+# off by default: a normal build does not compile it. The version is the one
+# the Verus release names; the two must match. `--lib`: the binary compiles
+# the same source files a second time, and Verus refuses to be told the same
+# assumption twice.
+vstd = { version = "=0.0.0-2026-11-01-0251", optional = true }
+
+[features]
+# Makes Verus's library available to `cargo verus`. It changes nothing in the
+# code a normal build compiles: the specifications are behind `verus_only`,
+# a flag only Verus sets.
+verus = ["dep:vstd"]
+
+[package.metadata.verus]
+verify = true
+
+[lints.rust]
+# `verus_only` is not a flag cargo knows; without this line every normal
+# build would warn about it.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)'] }
+
 [dev-dependencies]
 tokio-test = "0.4"
 httpmock = "0.7"
@@ -78,6 +104,14 @@ criterion = { version = "0.5", features = ["html_reports"] }
 # Model-based tests of the session layer (tests/session_model.rs). Pure Rust;
 # the fork and timeout features are left out.
 proptest = { version = "1", default-features = false, features = ["std"] }
+# Tests of src/suite_order.rs and the bench signer (examples/bench_order_signer.rs)
+# only: an LMS implementation that SIGNS, which shares no code with the one
+# the gateway verifies with. The gateway itself never signs with LMS: that
+# key belongs in a module (docs of src/suite_order.rs). Never a dependency of
+# the library or the binary.
+lms-signature = "=0.1.0-rc.2"
+signature = "3"
+rand_core = "0.10"
 
 [[bench]]
 name = "handshake"
@@ -87,6 +121,18 @@ harness = false
 name = "audit"
 harness = false
 
+[[bench]]
+name = "suites"
+harness = false
+
 [[bin]]
 name = "pq-qkd-proxy"
 path = "src/main.rs"
+
+# Test builds only: the cryptographic code is far slower unoptimized. One
+# SLH-DSA-SHAKE-256s signature takes about 50 s in an unoptimized test build
+# on an Apple M1. Every dependency is therefore optimized in the `dev` and
+# `test` profiles too; this crate's own code is not, so it keeps its debug
+# checks. Release builds are as before.
+[profile.dev.package."*"]
+opt-level = 3

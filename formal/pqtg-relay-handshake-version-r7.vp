@@ -1,0 +1,91 @@
+// relay-7 handshake, version binding (2026-11-05). The question: can an
+// active attacker make an end act on a version string its peer did not send,
+// without that end halting first? The client signs its own version inside
+// its hello digest; the server signs both versions inside the transcript.
+// Each end acts on the peer's version only after its own signature check,
+// and that action is an unchecked use: `_ = ASSERT(...)` with no "?", so the
+// honest run, where the two version constants differ, completes. The server
+// signs whatever client version it received, as a server of several
+// versions would, so the client-side query is tested too.
+//
+// Versions: `v_client` and `v_server` stand for the `version` fields of
+// RelayHello and RelayServerHello. The design wrote them as public
+// constants, but Verifpal 1.4.10 refuses to send a public constant, which
+// every principal already holds ("sanity error: Server already knows
+// `v_client`"). So each is held by its sender ("knows private") and leaked
+// at once ("leaks"): the attacker holds both strings from the start, as it
+// would public ones, and may put either in place of either version on the
+// wire, the receiver's own version included.
+//
+// Left out, as in the shipped relay models: the SLH-DSA (Stateless
+// Hash-Based Digital Signature Algorithm) keys and the timestamp (public
+// values), and the client's Falcon key inside the hello digest (the
+// signature is checked under it). The code compares each version with its
+// own first, then checks the signature; here the signature check comes
+// first, since the question is whether a rewritten version gets past it.
+// Queries: the design's six, and the secrecy of the server-to-client key at
+// both ends (key_s2c_s, key_s2c_c), added after the review of 2026-11-05 so
+// that this model, like pqtg-relay-handshake-clientauth.vp before it, asks
+// about both directional keys. Controls: pqtg-relay-handshake-version-r6.vp
+// (relay-6's coverage) and the three -version-r7-no-*.vp mutants. Results:
+// formal/README.md, "Relay handshake".
+
+attacker[active]
+
+principal Server[
+    knows public label_c2s, label_s2c
+    knows private v_server
+    leaks v_server
+    knows private server_sk
+    server_pk = PUBKEY(server_sk)
+    generates server_random
+]
+
+principal Client[
+    knows public label_c2s, label_s2c
+    knows private v_client
+    leaks v_client
+    knows private client_sk
+    client_pk = PUBKEY(client_sk)
+    generates client_random
+    generates kem_sk
+    kem_ek = PUBKEY(kem_sk)
+    hello_sig = SIGN(client_sk, HASH(v_client, client_random, kem_ek))
+]
+
+Server -> Client: [server_pk]
+Client -> Server: [client_pk]
+Client -> Server: v_client, client_random, kem_ek, hello_sig
+
+principal Server[
+    _ = SIGNVERIF(client_pk, HASH(v_client, client_random, kem_ek), hello_sig)?
+    _ = ASSERT(v_client, v_server)
+    generates kem_r
+    kem_ss, kem_ct = KEM_ENCAP(kem_ek, kem_r)
+    transcript_s = HASH(HASH(v_client, client_random, kem_ek, client_pk, hello_sig), HASH(v_server, server_random, server_pk, kem_ct))
+    transcript_sig = SIGN(server_sk, transcript_s)
+    key_c2s_s = HASH(label_c2s, kem_ss, transcript_s)
+    key_s2c_s = HASH(label_s2c, kem_ss, transcript_s)
+]
+
+Server -> Client: v_server, server_random, kem_ct, transcript_sig
+
+principal Client[
+    transcript_c = HASH(HASH(v_client, client_random, kem_ek, client_pk, hello_sig), HASH(v_server, server_random, server_pk, kem_ct))
+    _ = SIGNVERIF(server_pk, transcript_c, transcript_sig)?
+    _ = ASSERT(v_server, v_client)
+    kem_ss_c = KEM_DECAP(kem_sk, kem_ct)
+    key_c2s_c = HASH(label_c2s, kem_ss_c, transcript_c)
+    key_s2c_c = HASH(label_s2c, kem_ss_c, transcript_c)
+]
+
+queries[
+    authentication? Client -> Server: v_client
+    authentication? Server -> Client: v_server
+    confidentiality? key_c2s_s
+    confidentiality? key_c2s_c
+    confidentiality? key_s2c_s
+    confidentiality? key_s2c_c
+    authentication? Server -> Client: transcript_sig
+    authentication? Client -> Server: hello_sig
+]

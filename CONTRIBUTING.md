@@ -31,6 +31,9 @@ Commits without a sign-off will be rejected by CI.
 
 - Unit tests: `cargo test --lib`
 - Integration tests: `cargo test --test '*'`
+- The relay's timing tests, on their own and after the rest: `cargo test relay::tests::timing -- --ignored`.
+  They measure time, so a plain `cargo test` sets them aside: run among the other tests on a busy
+  machine they fail in some runs on unchanged code
 - Interop tests against reference QKD hardware where available
 
 ## Security-sensitive changes

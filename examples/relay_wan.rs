@@ -63,6 +63,13 @@ async fn main() -> Result<()> {
         return Err(anyhow!("missing arguments"));
     }
 
+    // The two roles that sign refuse to start while a signing fault record
+    // exists where PQTG_FAULT_RECORD says, as the binary does (SPECS.md
+    // section 10). Unset, it changes nothing.
+    if matches!(args[1].as_str(), "server" | "client") {
+        pq_qkd_proxy::signing::check_fault_record_at_startup()?;
+    }
+
     match args[1].as_str() {
         "server" => {
             let listen: std::net::SocketAddr = args[2].parse()?;

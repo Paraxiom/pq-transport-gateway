@@ -1,10 +1,8 @@
 # PQTG v2 handshake — Verifpal verification results (2026-09-12)
 
-Milestone **M1** of the assurance backlog (B1 in
-`the assurance backlog`): the symbolic model in
-`formal/pqtg-handshake.vp` has now been **executed**, not just written. This
-document records the tool, the exact results, every change made to the model,
-and the findings, with the language kept deliberately unambitious.
+The symbolic model in `formal/pqtg-handshake.vp` has been **executed**, not
+just written. This document records the tool, the exact results, every change
+made to the model, and the findings.
 
 **One-line summary.** Under the model's assumptions (Dolev-Yao active attacker;
 two concurrent sessions, verdicts unchanged at three; ML-KEM-768 as Verifpal's
@@ -250,9 +248,9 @@ qkd_key` → `knows public qkd_key` in both principals; `[server_pk]` → `serve
 | F5 | Docs nit | `src/proxy.rs` module comment states derive-then-mix; code and model are mix-then-derive. |
 | F6 | Code-reading observation (outside the model) | `perform_handshake` fetches and consumes a QKD key (`qkd_client.get_key(32)`) after `verify_client` but before the client has proven possession of anything: the allow-listed verification keys are public, so any peer that copies them can drain QKD key material at handshake rate, bounded only by `max_connections`/timeouts (THREAT-MODEL L4). Not a Verifpal result; noted because it fell out of the fidelity check. |
 
-## 8. How to say this (and how not to)
+## 8. What this establishes, and what it does not
 
-Say: *"The PQTG v2 handshake has been **symbolically verified** with Verifpal
+**Established:** *"The PQTG v2 handshake has been **symbolically verified** with Verifpal
 1.4.10 for session-key confidentiality and server authentication against an
 active Dolev-Yao attacker, at two concurrent sessions with verdicts unchanged at
 three, under the assumptions that ML-KEM-768 behaves as an ideal KEM, SHA3-256
@@ -263,7 +261,7 @@ for the client's key at one session but **not** for the server's key, because
 the handshake does not authenticate the client's KEM key; closing that is a
 design item already tracked as L2."*
 
-Do not say: "proven secure", "formally proven", "hybrid security proven in both
+**Not established, and not to be claimed:** "proven secure", "formally proven", "hybrid security proven in both
 directions", or anything implying the unpinned relay client is covered.
 
 ## 9. Files written by this run (all under `formal/`)
@@ -283,24 +281,6 @@ formal/verifpal-output-nopin.txt                c0c0a1 with trace
 formal/verifpal-output-nopin-leak-qkd.txt       c1c1a0 (a0 is a missed attack, §4.2)
 formal/verifpal-output-pke-abstraction.txt      c0c0a0
 formal/repro/signed-{kem,pke,dh}-unauth-ek.vp   minimal models for F3, with verifpal-output-*.txt at 1 and 2 sessions
-formal/README.md                                updated (install, mapping, results, honest scope)
+formal/README.md                                updated (install, mapping, results, scope)
 formal/VERIFICATION-RESULTS-2026-09-12.md       this file
 ```
-
-Nothing under `src/` was modified. Nothing was committed.
-
-## 10. Next steps
-
-1. **Client authentication in the handshake** (closes F1; THREAT-MODEL L2): have
-   the client sign its hello with its authorized Falcon key, with a
-   server-supplied nonce if replay matters. Model it as a 3-message variant and
-   re-run both hybrid directions.
-2. **Pin enforcement** (closes F2): make `relay::client_handshake` and any
-   gateway client compare `peer_falcon_vk`/`slh_dsa_vk` against a configured
-   fingerprint before `SIGNVERIF`, then the model's guard is a property of the
-   code rather than an assumption. Model the relay handshake separately.
-3. **Report F3 and F4 upstream** (symbolicsoft/verifpal) with `formal/repro/`.
-4. Model the **no-QKD fallback** and a downgrade query; add `freshness?` queries
-   (`--auto-queries` is a quick way to see what else the model gives).
-5. Longer horizon, unchanged: a computational obligation (CryptoVerif) or a Lean
-   protocol-level lemma, to move from "symbolically verified" to "proven".

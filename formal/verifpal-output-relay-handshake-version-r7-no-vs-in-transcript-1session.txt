@@ -1,0 +1,25 @@
+ Verifpal * Verification initiated for 'pqtg-relay-handshake-version-r7-no-vs-in-transcript.vp' at 06:38:38 PM.
+     Info . Attacker is configured as active.
+     Info . Running at phase 0.
+     FAIL x authentication? Server -> Client: v_server (Analysis 11)
+
+--------------------------------------------------
+ Verifpal * Verification completed for 'pqtg-relay-handshake-version-r7-no-vs-in-transcript.vp' at 06:38:38 PM in 17ms.
+
+     PASS + authentication? Client -> Server: v_client  [search exhausted at 1 session]
+     FAIL x authentication? Server -> Client: v_server
+            Attack trace:
+            | 1. Attacker replaces v_server (sent by Server to Client) with nil.
+            | 2. Attacker is handed v_client by a leaks declaration.
+            > v_server (nil), sent by Attacker and not by Server, is successfully used in ASSERT(v_server, v_client) within Client's state.
+     PASS + confidentiality? key_c2s_s  [search exhausted at 1 session]
+     PASS + confidentiality? key_c2s_c  [search exhausted at 1 session]
+     PASS + confidentiality? key_s2c_s  [search exhausted at 1 session]
+     PASS + confidentiality? key_s2c_c  [search exhausted at 1 session]
+     PASS + authentication? Server -> Client: transcript_sig  [search exhausted at 1 session]
+     PASS + authentication? Client -> Server: hello_sig  [search exhausted at 1 session]
+
+--------------------------------------------------
+     FAIL x 1 of 8 queries failed.
+ Verifpal * Thank you for using Verifpal.
+a0a1c0c0c0c0a0a0
